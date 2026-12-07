@@ -751,6 +751,22 @@ export default function DicomViewer() {
               <button onClick={loadStudies} className="p-2 hover:bg-gray-100 rounded-lg transition" title="Atualizar">
                 <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
               </button>
+              <button
+                disabled={!selectedStudy}
+                onClick={async () => {
+                  if (!selectedStudy) return
+                  setUploadProgress('Gerando apoio de leitura...')
+                  try {
+                    const analysis = await api.analyzeDicomStudy(selectedStudy.id)
+                    setToast({ type: analysis.error ? 'error' : 'success', msg: analysis.error || analysis.summary_apoio || analysis.imaging_note || 'Apoio de leitura registrado. Não é diagnóstico.' })
+                  } catch (err) {
+                    setToast({ type: 'error', msg: err instanceof Error ? err.message : 'Falha na análise' })
+                  } finally { setUploadProgress('') }
+                }}
+                className="px-3 py-2 text-sm rounded-lg border border-wine text-wine disabled:opacity-40"
+              >
+                Apoio de leitura
+              </button>
               {uploadProgress && <span className="text-sm text-wine flex items-center gap-1"><Loader2 size={14} className="animate-spin" />{uploadProgress}</span>}
             </div>
 

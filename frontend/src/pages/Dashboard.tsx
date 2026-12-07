@@ -82,9 +82,7 @@ export default function Dashboard() {
       {/* Welcome */}
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Bem-vindo, {user?.full_name}</h1>
-        <p className="text-gray-500 text-sm mt-1">
-          {isProfessional ? 'Resumo dos seus atendimentos e alertas' : isPatient ? 'Acompanhe sua saúde e exames' : 'Resumo geral da unidade de saúde'}
-        </p>
+        <p className="text-gray-500 text-sm mt-1">Saiba quem precisa voltar antes de piorar.</p>
       </div>
 
       {/* KPI Cards - personalized */}

@@ -22,10 +22,18 @@ import Usuarios from './pages/Usuarios'
 import Configuracoes from './pages/Configuracoes'
 import DicomViewer from './pages/DicomViewer'
 import SaudePreventiva from './pages/SaudePreventiva'
+import FilaBuscaAtiva from './pages/FilaBuscaAtiva'
+import Privacidade from './pages/Privacidade'
+import RedefinirSenha from './pages/RedefinirSenha'
 import FamilyMembers from './pages/FamilyMembers'
 import EmpresaDashboard from './pages/EmpresaDashboard'
 import MentalDashboard from './pages/MentalDashboard'
 import ViviChat from './pages/ViviChat'
+import SessoesPsicologia from './pages/SessoesPsicologia'
+import AgendamentoOnline from './pages/AgendamentoOnline'
+import PublicBooking, { ClinicBookingList } from './pages/PublicBooking'
+import MeusDados from './pages/MeusDados'
+import LgpdAdmin from './pages/LgpdAdmin'
 
 function PatientRoutes() {
   return (
@@ -33,6 +41,7 @@ function PatientRoutes() {
       <Route path="/" element={<PatientDashboard />} />
       <Route path="/agendamentos" element={<Layout><Agendamentos /></Layout>} />
       <Route path="/teleconsulta" element={<Layout><Teleconsulta /></Layout>} />
+      <Route path="/meus-dados" element={<Layout><MeusDados /></Layout>} />
       <Route path="/saude-preventiva" element={<Layout><SaudePreventiva /></Layout>} />
       <Route path="/familia" element={<Layout><FamilyMembers /></Layout>} />
       <Route path="/mental" element={<MentalDashboard />} />
@@ -77,9 +86,13 @@ function ProfessionalRoutes() {
         <Route path="/configuracoes" element={<Configuracoes />} />
         <Route path="/dicom" element={<DicomViewer />} />
         <Route path="/saude-preventiva" element={<SaudePreventiva />} />
+        <Route path="/fila" element={<FilaBuscaAtiva />} />
         <Route path="/familia" element={<FamilyMembers />} />
         <Route path="/empresas" element={<EmpresaDashboard />} />
         <Route path="/mental" element={<MentalDashboard />} />
+        <Route path="/sessoes" element={<SessoesPsicologia />} />
+        <Route path="/agendamento-online" element={<AgendamentoOnline />} />
+        <Route path="/lgpd" element={<LgpdAdmin />} />
       </Routes>
     </Layout>
   )
@@ -121,6 +134,10 @@ export default function App() {
       <Routes>
         <Route path="/login" element={loading ? null : user ? <Navigate to="/" replace /> : <Login />} />
         <Route path="/register" element={loading ? null : user ? <Navigate to="/" replace /> : <Register />} />
+        <Route path="/privacidade" element={<Privacidade />} />
+        <Route path="/redefinir-senha" element={<RedefinirSenha />} />
+        <Route path="/agendar" element={<ClinicBookingList />} />
+        <Route path="/agendar/:slug" element={<PublicBooking />} />
         <Route path="/*" element={<ProtectedRoutes />} />
       </Routes>
     </>

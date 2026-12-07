@@ -336,4 +336,32 @@ function getStringTag(dataSet, tag) {
   }
 }
 
+router.post('/studies/:id/analyze', authenticate, authorize(...MEDICAL_ROLES), async (req, res) => {
+  try {
+    const inst = await pool.query(
+      `SELECT di.file_path FROM dicom_instances di
+       JOIN dicom_series ds ON ds.id = di.series_id
+       WHERE ds.study_id = $1 AND di.file_path IS NOT NULL
+       ORDER BY di.created_at ASC LIMIT 1`,
+      [req.params.id]
+    );
+    if (!inst.rows.length) return res.status(404).json({ error: 'Estudo sem arquivo para analisar.' });
+    const buffer = fs.readFileSync(inst.rows[0].file_path);
+    const examAnalysis = require('../services/examAnalysis');
+    const { ensurePlatformSchema } = require('../config/ensureSchema');
+    await ensurePlatformSchema();
+    const analysis = await examAnalysis.analyzeDocument({
+      buffer, mimeType: 'application/dicom', filename: 'estudo.dcm', userId: req.user.id,
+    });
+    await pool.query(
+      'UPDATE dicom_studies SET ai_analysis = $1, ai_provider = $2, ai_model = $3, updated_at = NOW() WHERE id = $4',
+      [analysis.narrative, analysis.provider, analysis.model, req.params.id]
+    );
+    res.json(analysis);
+  } catch (err) {
+    console.error('[dicom analyze]', err.message);
+    res.status(500).json({ error: 'Não foi possível gerar o apoio de leitura desta imagem.' });
+  }
+});
+
 module.exports = router;

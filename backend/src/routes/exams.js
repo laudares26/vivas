@@ -13,6 +13,8 @@ const {
   extractIndicatorsFromText, extractCollectionDate, extractCriticalFindings, extractTextFromFile,
 } = require('../services/examExtraction');
 const groq = require('../services/groq');
+const examAnalysis = require('../services/examAnalysis');
+const { ensurePlatformSchema } = require('../config/ensureSchema');
 const analysisStore = require('../services/preventiveAnalysisStore');
 
 const MAX_BATCH_FILES = 50;
@@ -21,7 +23,7 @@ const examUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024, files: MAX_BATCH_FILES },
   fileFilter: (req, file, cb) => {
-    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf', 'application/dicom'];
     cb(null, allowed.includes(file.mimetype));
   }
 });
@@ -122,48 +124,70 @@ async function processExamFile(userId, patientId, file, opts = {}) {
   if (opts.exam_text) extractedText += ' ' + opts.exam_text;
 
   const indicators = extractIndicatorsFromText(extractedText);
-  // Record indicators at the exam's real collection date (when present) so the
-  // longitudinal trajectory reflects the actual timeline, not the upload time.
   const collectedAt = extractCollectionDate(extractedText);
   const criticalFindings = extractCriticalFindings(extractedText);
 
-  // Prefer the Groq LLM for a richer preventive interpretation; fall back to rules.
-  let aiAnalysis = generateAiAnalysis(indicators);
-  if (groq.isConfigured()) {
-    try {
-      const enriched = indicators.map(ind => {
-        const t = THRESHOLDS[ind.name];
-        return {
-          name: ind.name,
-          label: t ? t.label : ind.name,
-          value: ind.value,
-          unit: t ? t.unit : '',
-          status: classifyIndicator(ind.name, ind.value),
-        };
-      });
-      aiAnalysis = await groq.analyzeExamIndicators(enriched, extractedText);
-    } catch (llmErr) {
-      console.warn('[EXAM UPLOAD] Groq analysis failed, using rule-based fallback:', llmErr.message);
-    }
+  let structured = null;
+  try {
+    structured = await examAnalysis.analyzeDocument({
+      buffer: file.buffer,
+      mimeType: file.mimetype,
+      filename: file.originalname,
+      userId,
+      text: extractedText,
+    });
+  } catch (llmErr) {
+    console.warn('[EXAM UPLOAD] análise estruturada falhou:', llmErr.message);
+    structured = {
+      results: [],
+      narrative: generateAiAnalysis(indicators),
+      error: llmErr.message,
+      provider: null,
+      model: null,
+      disclaimer: examAnalysis.DISCLAIMER,
+      collected_at: collectedAt ? collectedAt.toISOString().slice(0, 10) : null,
+    };
   }
 
+  const usedRows = (structured.results || []).filter(r => r.indicator_name && typeof r.value === 'number');
+  if (usedRows.length) {
+    indicators.length = 0;
+    for (const row of usedRows) indicators.push({ name: row.indicator_name, value: row.value, unit: row.unit, flag: row.flag, reference_range: row.reference_range, exam: row.exam });
+  }
+  const aiAnalysis = structured.narrative || generateAiAnalysis(indicators);
+  const effectiveDate = structured.collected_at ? new Date(`${structured.collected_at}T12:00:00`) : collectedAt;
+
   await ensureExamColumns();
+  await ensurePlatformSchema();
 
   // Keep a bounded copy of the raw exam text so the LLM can later reason over
   // the full content of every exam (generic detection), not just the numeric
   // indicators our regex happened to extract.
   const storedText = (extractedText || '').replace(/\s+/g, ' ').trim().slice(0, 12000) || null;
 
+  const resultPayload = {
+    results: structured.results || [],
+    disclaimer: structured.disclaimer,
+    provider: structured.provider,
+    model: structured.model,
+    source: structured.source,
+    error: structured.error || null,
+    imaging_note: structured.imaging_note || '',
+    summary_apoio: structured.summary_apoio || '',
+    kind: structured.kind || 'laboratorio',
+  };
   const examResult = await pool.query(
-    `INSERT INTO exams (patient_id, exam_name, category, status, result, ai_analysis, result_date, uploaded_by, file_name, file_type, file_size, source, notes, exam_text)
-     VALUES ($1, $2, 'laboratorial', 'concluido', $3, $4, COALESCE($10, NOW()), $5, $6, $7, $8, 'upload_paciente', $9, $11) RETURNING *`,
+    `INSERT INTO exams (patient_id, exam_name, category, status, result, ai_analysis, result_date, uploaded_by, file_name, file_type, file_size, source, notes, exam_text, ai_provider, ai_model, ai_error)
+     VALUES ($1, $2, $3, 'concluido', $4, $5, COALESCE($11, NOW()), $6, $7, $8, $9, 'upload_paciente', $10, $12, $13, $14, $15) RETURNING *`,
     [
-      patientId, fileName,
-      indicators.length > 0 ? JSON.stringify(indicators) : null,
+      patientId, structured.exam_name || fileName,
+      resultPayload.kind === 'imagem' ? 'imagem' : 'laboratorial',
+      JSON.stringify(resultPayload),
       aiAnalysis, userId,
       file.originalname, file.mimetype, file.size,
       opts.notes || null,
-      collectedAt, storedText
+      effectiveDate, storedText,
+      structured.provider || null, structured.model || null, structured.error || null,
     ]
   );
   const exam = examResult.rows[0];
@@ -182,15 +206,16 @@ async function processExamFile(userId, patientId, file, opts = {}) {
   // Store each extracted indicator in the longitudinal history table, at the
   // exam's real collection date when available.
   for (const ind of indicators) {
+    if (typeof ind.value !== 'number' || Number.isNaN(ind.value)) continue;
     const threshold = THRESHOLDS[ind.name];
     await pool.query(
-      `INSERT INTO health_indicators (patient_user_id, indicator_name, value, unit, recorded_at, source)
-       VALUES ($1, $2, $3, $4, COALESCE($5, NOW()), 'exam_upload')`,
-      [userId, ind.name, ind.value, threshold ? threshold.unit : '', collectedAt]
+      `INSERT INTO health_indicators (patient_user_id, indicator_name, value, unit, recorded_at, source, reference_range, flag, exam_label)
+       VALUES ($1, $2, $3, $4, COALESCE($5, NOW()), 'exam_upload', $6, $7, $8)`,
+      [userId, ind.name, ind.value, ind.unit || (threshold ? threshold.unit : ''), effectiveDate, ind.reference_range || null, ind.flag || null, ind.exam || null]
     );
   }
 
-  return { exam, indicators, aiAnalysis, criticalFindings };
+  return { exam, indicators, aiAnalysis, criticalFindings, structured: resultPayload };
 }
 
 // Runs the Groq-powered comparative analysis over the patient's ENTIRE exam
@@ -391,6 +416,40 @@ async function updateTriageFromIndicators(patientId, userId, indicators, aiAnaly
   }
 }
 
+// Patient uploads for themselves. Staff may pass patient_id to analyze a linked chart.
+async function resolveUploadSubject(req) {
+  if (req.user.role !== 'paciente' && req.body && req.body.patient_id) {
+    const patient = await pool.query('SELECT id, user_id, email, full_name FROM patients WHERE id = $1', [req.body.patient_id]);
+    if (!patient.rows.length) {
+      const err = new Error('Paciente não encontrado');
+      err.status = 404;
+      throw err;
+    }
+    let userId = patient.rows[0].user_id;
+    if (!userId && patient.rows[0].email) {
+      const user = await pool.query('SELECT id FROM users WHERE email = $1', [patient.rows[0].email]);
+      userId = user.rows[0]?.id || null;
+    }
+    if (!userId) userId = req.user.id;
+    if (['medico', 'psicologo'].includes(req.user.role)) {
+      const rel = await pool.query(
+        `SELECT 1 FROM professional_patient_relationships ppr
+         JOIN users u ON u.id = ppr.patient_user_id
+         WHERE ppr.professional_user_id = $1 AND (u.id = $2 OR u.email = $3)`,
+        [req.user.id, userId, patient.rows[0].email]
+      );
+      if (!rel.rows.length && req.user.role !== 'admin') {
+        const err = new Error('Acesso negado ao prontuário deste paciente');
+        err.status = 403;
+        throw err;
+      }
+    }
+    return { userId, patientId: patient.rows[0].id };
+  }
+  const patientResult = await pool.query('SELECT id FROM patients WHERE user_id = $1 LIMIT 1', [req.user.id]);
+  return { userId: req.user.id, patientId: patientResult.rows[0]?.id || null };
+}
+
 // POST /api/exams/upload — patient uploads a single exam file for AI analysis
 router.post('/upload', withUploadErrors(examUpload.single('file')), async (req, res) => {
   try {
@@ -398,21 +457,16 @@ router.post('/upload', withUploadErrors(examUpload.single('file')), async (req, 
       return res.status(400).json({ error: 'Arquivo e obrigatorio' });
     }
 
-    const userId = req.user.id;
-    const patientResult = await pool.query(
-      'SELECT id FROM patients WHERE user_id = $1 LIMIT 1', [userId]
-    );
-    const patientId = patientResult.rows.length > 0 ? patientResult.rows[0].id : null;
-
-    const { exam, indicators, aiAnalysis } = await processExamFile(userId, patientId, req.file, req.body);
+    const subject = await resolveUploadSubject(req);
+    const { exam, indicators, aiAnalysis, structured } = await processExamFile(subject.userId, subject.patientId, req.file, req.body);
 
     if (indicators.length > 0) {
-      await updateTriageFromIndicators(patientId, userId, indicators, aiAnalysis);
+      await updateTriageFromIndicators(subject.patientId, subject.userId, indicators, aiAnalysis);
     }
 
     // Alert analysis integrates the patient's ENTIRE exam history (all exams),
     // not just this single upload.
-    const { comparative, comparativeAnalysisText, notifications } = await analyzeHistoryAndNotify(userId);
+    const { comparative, comparativeAnalysisText, notifications } = await analyzeHistoryAndNotify(subject.userId);
 
     res.json({
       success: true,
@@ -420,6 +474,9 @@ router.post('/upload', withUploadErrors(examUpload.single('file')), async (req, 
       indicators_found: indicators.length,
       indicators,
       ai_analysis: aiAnalysis,
+      structured: structured || null,
+      error: structured?.error || null,
+      disclaimer: examAnalysis.DISCLAIMER,
       comparative: {
         trends: comparative.trends,
         alerts: comparative.alerts,

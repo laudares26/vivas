@@ -34,6 +34,10 @@ router.get('/', async (req, res) => {
       if (scopePatientId) apptScopeParams.push(scopePatientId);
     }
     const apptAnd = apptScope ? ` AND ${apptScope}` : '';
+    // Aliased version for queries that join appointments as "a". A professional or
+    // patient without a linked record sees nothing (FALSE), never a SQL error.
+    const apptScopeA = apptScope === 'false' ? 'FALSE' : (apptScope ? `a.${apptScope}` : '');
+    const apptAndA = apptScopeA ? ` AND ${apptScopeA}` : '';
 
     const [patients, professionals, appointmentsToday, triageQueue, recentAppointments, specialtyStats] = await Promise.all([
       pool.query('SELECT COUNT(*) FROM patients WHERE active = true'),
@@ -44,12 +48,12 @@ router.get('/', async (req, res) => {
                   FROM appointments a
                   LEFT JOIN patients p ON a.patient_id = p.id
                   LEFT JOIN professionals pr ON a.professional_id = pr.id
-                  WHERE a.date_time >= NOW()${apptScope ? ` AND a.${apptScope}` : ''}
+                  WHERE a.date_time >= NOW()${apptAndA}
                   ORDER BY a.date_time ASC LIMIT 5`, apptScopeParams),
       pool.query(`SELECT pr.specialty, COUNT(*) as count
                   FROM appointments a
                   LEFT JOIN professionals pr ON a.professional_id = pr.id
-                  WHERE pr.specialty IS NOT NULL${apptScope ? ` AND a.${apptScope}` : ''}
+                  WHERE pr.specialty IS NOT NULL${apptAndA}
                   GROUP BY pr.specialty
                   ORDER BY count DESC LIMIT 6`, apptScopeParams),
     ]);

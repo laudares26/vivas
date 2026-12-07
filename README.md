@@ -35,13 +35,18 @@ cp .env.example .env  # Ajuste DATABASE_URL
 npm install
 npm run migrate
 npm run seed
+npm run seed:admin
+npm run seed:demo
 npm start
 
-# Frontend
+# Frontend (dev server na porta 43123; a API segue em 3001)
 cd frontend
 npm install
-npm run dev
+npm run dev -- --host 0.0.0.0 --port 43123
 ```
+
+Variáveis: `backend/.env.example` e `docs/AUDIT-2026-11.md`.
+O app Fly existente chama-se `vivas-saude` (região `gru`). Este ciclo não faz deploy.
 
 ## Deploy (Fly.io)
 

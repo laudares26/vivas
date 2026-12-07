@@ -55,11 +55,11 @@ router.get('/:id', async (req, res) => {
 
 router.post('/', async (req, res) => {
   try {
-    const { full_name, cpf, professional_id, category, specialty, cnes, phone, email } = req.body;
+    const { full_name, cpf, professional_id, category, specialty, cnes, phone, email, birth_date, crm_number, crm_uf } = req.body;
     const result = await pool.query(
-      `INSERT INTO professionals (full_name, cpf, professional_id, category, specialty, cnes, phone, email)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [full_name, cpf, professional_id, category, specialty, cnes, phone, email]
+      `INSERT INTO professionals (full_name, cpf, professional_id, category, specialty, cnes, phone, email, birth_date, crm_number, crm_uf)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [full_name, cpf, professional_id, category, specialty, cnes, phone, email, birth_date || null, crm_number || null, crm_uf || null]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -70,11 +70,11 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   try {
-    const { full_name, cpf, professional_id, category, specialty, cnes, phone, email, active } = req.body;
+    const { full_name, cpf, professional_id, category, specialty, cnes, phone, email, active, birth_date, crm_number, crm_uf } = req.body;
     const result = await pool.query(
       `UPDATE professionals SET full_name=$1, cpf=$2, professional_id=$3, category=$4, specialty=$5, 
-       cnes=$6, phone=$7, email=$8, active=$9, updated_at=NOW() WHERE id=$10 RETURNING *`,
-      [full_name, cpf, professional_id, category, specialty, cnes, phone, email, active, req.params.id]
+       cnes=$6, phone=$7, email=$8, active=$9, birth_date=COALESCE($10, birth_date), crm_number=COALESCE($11, crm_number), crm_uf=COALESCE($12, crm_uf), updated_at=NOW() WHERE id=$13 RETURNING *`,
+      [full_name, cpf, professional_id, category, specialty, cnes, phone, email, active, birth_date || null, crm_number || null, crm_uf || null, req.params.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Profissional não encontrado' });
     res.json(result.rows[0]);

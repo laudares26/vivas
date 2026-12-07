@@ -152,15 +152,16 @@ router.post('/employees', authenticate, async (req, res) => {
     if (userResult.rows.length > 0) {
       userId = userResult.rows[0].id;
     } else {
-      // Create new user as paciente with default password
-      const defaultPassword = 'vivas2026';
-      const password_hash = await bcrypt.hash(defaultPassword, 10);
+      const crypto = require('crypto');
+      const { createResetToken } = require('../services/passwordReset');
+      const password_hash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
       const newUser = await pool.query(
         `INSERT INTO users (email, password_hash, full_name, role, company_id)
          VALUES ($1, $2, $3, 'paciente', $4) RETURNING id`,
         [email, password_hash, full_name, companyId]
       );
       userId = newUser.rows[0].id;
+      var welcomeLink = await createResetToken(userId);
     }
 
     // Link to company
@@ -183,10 +184,9 @@ router.post('/employees', authenticate, async (req, res) => {
           <h2 style="color:#7B1E3C;">Bem-vindo ao vivas!</h2>
           <p>Olá ${full_name},</p>
           <p>${companyName} cadastrou você no plano vivas Empresas. Agora você tem acesso completo à plataforma de saúde preventiva.</p>
-          <p><strong>Acesse:</strong> <a href="https://vivas.digital/login" style="color:#7B1E3C;">https://vivas.digital/login</a></p>
+          <p><strong>Acesse:</strong> <a href="${welcomeLink ? welcomeLink.url : 'https://vivas.digital/login'}" style="color:#7B1E3C;">definir senha e entrar</a></p>
           <p><strong>Email:</strong> ${email}</p>
-          <p><strong>Senha inicial:</strong> vivas2026</p>
-          <p style="color:#999;font-size:0.9rem;">Recomendamos alterar sua senha no primeiro acesso.</p>
+          <p style="color:#999;font-size:0.9rem;">O link de acesso vale por 48 horas. A vivas não envia senha por e-mail.</p>
         </div>`
       );
     } catch (emailErr) {

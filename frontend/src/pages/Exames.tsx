@@ -67,11 +67,13 @@ export default function Exames() {
     !search || e.exam_name.toLowerCase().includes(search.toLowerCase()) || e.patient_name?.toLowerCase().includes(search.toLowerCase())
   )
 
-  // Result may be a JSON array of { name, value, unit } or plain text.
-  const parseResult = (result: string): { name: string; value: string; unit?: string }[] | null => {
+  const parseResult = (result: string): { results: Array<{ exam?: string; name?: string; value: string | number; unit?: string; reference_range?: string; flag?: string; date?: string | null }>; disclaimer?: string; error?: string | null; provider?: string | null; model?: string | null; summary_apoio?: string } | null => {
     try {
       const parsed = JSON.parse(result)
-      if (Array.isArray(parsed) && parsed.length && parsed[0] && 'name' in parsed[0]) return parsed
+      if (parsed && Array.isArray(parsed.results)) return parsed
+      if (Array.isArray(parsed) && parsed.length && parsed[0] && ('name' in parsed[0] || 'exam' in parsed[0])) {
+        return { results: parsed.map((row: { name?: string; exam?: string; value: string | number; unit?: string }) => ({ exam: row.exam || row.name, value: row.value, unit: row.unit })) }
+      }
       return null
     } catch { return null }
   }
@@ -205,27 +207,39 @@ export default function Exames() {
 
               {detailExam.result ? (
                 <div>
-                  <h4 className="font-semibold text-gray-900 mb-2">Resultado</h4>
+                  <h4 className="font-semibold text-gray-900 mb-2">Resultado estruturado (apoio)</h4>
                   {rows ? (
-                    <div className="overflow-x-auto rounded-lg border border-gray-100">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="bg-gray-50 text-left text-gray-500">
-                            <th className="px-3 py-2 font-medium">Indicador</th>
-                            <th className="px-3 py-2 font-medium">Valor</th>
-                            <th className="px-3 py-2 font-medium">Unidade</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {rows.map((r, i) => (
-                            <tr key={i} className="border-t border-gray-100">
-                              <td className="px-3 py-2 text-gray-800 capitalize">{r.name.replace(/_/g, ' ')}</td>
-                              <td className="px-3 py-2 font-medium text-gray-900">{r.value}</td>
-                              <td className="px-3 py-2 text-gray-500">{r.unit || '-'}</td>
+                    <div className="space-y-2">
+                      {rows.error && <p className="text-sm text-red-700 bg-red-50 rounded-lg p-3">{rows.error}</p>}
+                      <div className="overflow-x-auto rounded-lg border border-gray-100">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="bg-gray-50 text-left text-gray-500">
+                              <th className="px-3 py-2 font-medium">Exame</th>
+                              <th className="px-3 py-2 font-medium">Valor</th>
+                              <th className="px-3 py-2 font-medium">Unidade</th>
+                              <th className="px-3 py-2 font-medium">Referência</th>
+                              <th className="px-3 py-2 font-medium">Sinal</th>
+                              <th className="px-3 py-2 font-medium">Data</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {rows.results.map((r, i) => (
+                              <tr key={i} className="border-t border-gray-100">
+                                <td className="px-3 py-2 text-gray-800">{r.exam || r.name}</td>
+                                <td className="px-3 py-2 font-medium text-gray-900">{r.value}</td>
+                                <td className="px-3 py-2 text-gray-500">{r.unit || '-'}</td>
+                                <td className="px-3 py-2 text-gray-500">{r.reference_range || '-'}</td>
+                                <td className="px-3 py-2 text-gray-700">{r.flag || '-'}</td>
+                                <td className="px-3 py-2 text-gray-500">{r.date || '-'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {rows.summary_apoio && <p className="text-sm text-gray-700">{rows.summary_apoio}</p>}
+                      <p className="text-xs text-gray-500">{rows.disclaimer || 'Apoio à decisão clínica. Esta saída não é diagnóstico nem prescrição. A decisão é sempre do médico (CFM nº 2.454/2026).'}</p>
+                      {(rows.provider || rows.model) && <p className="text-[11px] text-gray-400">Modelo: {rows.provider} / {rows.model}</p>}
                     </div>
                   ) : (
                     <p className="text-sm text-gray-700 bg-green-50 p-3 rounded-lg whitespace-pre-wrap break-words">{detailExam.result}</p>

@@ -33,8 +33,7 @@ router.get('/:patientId', async (req, res) => {
     // Aggregate a complete timeline from the real clinical tables (consultas,
     // exames, prescrições) plus any manual ehr_entries, so the professional sees
     // the full prontuário — not only the (usually empty) ehr_entries table.
-    const result = await pool.query(
-      `
+    const baseSql = `
       SELECT id, patient_id, entry_type, title, description, metadata, created_at FROM (
         SELECT mr.id, mr.patient_id, 'consulta'::text AS entry_type,
                COALESCE(NULLIF(mr.diagnosis, ''), NULLIF(mr.chief_complaint, ''), 'Atendimento clínico') AS title,
@@ -69,9 +68,32 @@ router.get('/:patientId', async (req, res) => {
         FROM ehr_entries eh WHERE eh.patient_id = $1
       ) timeline
       ORDER BY created_at DESC
-      `,
-      [patientId]
+      `;
+    // Evoluções por especialidade e documentos (atestado / pedido de exame)
+    // entram na linha do tempo; se essas tabelas ainda não existirem, cai na consulta antiga.
+    const extendedSql = baseSql.replace(
+      ') timeline',
+      `UNION ALL
+        SELECT ce.id, ce.patient_id, 'evolucao'::text AS entry_type,
+               COALESCE(ce.title, 'Evolução clínica') AS title,
+               COALESCE(ce.fields->>'conduta', ce.fields->>'evolucao', ce.fields->>'queixa', ce.fields->>'demanda', '') AS description,
+               jsonb_build_object('specialty', ce.specialty, 'evolution_id', ce.id, 'version', ce.version) AS metadata,
+               ce.created_at
+        FROM clinical_evolutions ce WHERE ce.patient_id = $1
+        UNION ALL
+        SELECT cd.id, cd.patient_id, 'documento'::text AS entry_type,
+               cd.title, COALESCE(cd.professional_name, '') AS description,
+               jsonb_build_object('kind', cd.kind, 'document_id', cd.id) AS metadata,
+               cd.created_at
+        FROM clinical_documents cd WHERE cd.patient_id = $1
+      ) timeline`
     );
+    let result;
+    try {
+      result = await pool.query(extendedSql, [patientId]);
+    } catch (e) {
+      result = await pool.query(baseSql, [patientId]);
+    }
     res.json(result.rows);
   } catch (err) {
     console.error('[EHR] Error:', err);

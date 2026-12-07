@@ -4,6 +4,7 @@ import { Stethoscope, Plus, HeartPulse, Thermometer, Wind, Droplets } from 'luci
 import { api, type MedicalRecord, type Patient, type Professional } from '../services/api'
 import { useToast } from '../components/Toast'
 import Modal from '../components/Modal'
+import MemedPrescription from '../components/MemedPrescription'
 
 const MANCHESTER = [
   { color: 'vermelho', label: 'Emergência', bg: 'bg-red-600', text: 'text-white', border: 'border-red-600' },
@@ -138,6 +139,8 @@ export default function Atendimento() {
           )
         })}
       </div>
+
+      <MemedPrescription patient={patients.find(p => p.id === form.patient_id) || null} />
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Novo Atendimento" size="xl">
         <div className="space-y-6">

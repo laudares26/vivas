@@ -1,6 +1,11 @@
 const router = require('express').Router();
+const crypto = require('crypto');
 const pool = require('../config/database');
 const { sendInvitePatientEmail } = require('../services/notifications');
+const { ensurePlatformSchema } = require('../config/ensureSchema');
+const agenda = require('../services/agendaRules');
+const calendar = require('../services/calendarSync');
+const whatsapp = require('../services/whatsapp');
 
 // Health-professional roles create appointments only for themselves.
 const PROFESSIONAL_ROLES = ['medico', 'psicologo'];
@@ -18,6 +23,7 @@ let schemaReady = null;
 function ensureSchema() {
   if (!schemaReady) {
     schemaReady = (async () => {
+      await ensurePlatformSchema();
       await pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS is_first_free BOOLEAN DEFAULT false`);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS patient_invites (
@@ -81,13 +87,55 @@ async function resolvePatientId(user) {
   return created.rows[0].id;
 }
 
+router.get('/meta', async (req, res) => {
+  try {
+    await ensureSchema();
+    const units = await pool.query(`SELECT u.*, COALESCE(json_agg(json_build_object('id', r.id, 'name', r.name)) FILTER (WHERE r.id IS NOT NULL), '[]') AS rooms
+      FROM clinic_units u LEFT JOIN clinic_rooms r ON r.unit_id = u.id AND r.active = true
+      WHERE u.active = true GROUP BY u.id ORDER BY u.name`);
+    res.json({ types: agenda.TYPES, statuses: agenda.STATUSES, units: units.rows, calendar: calendar.status() });
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao carregar a agenda' });
+  }
+});
+
+router.post('/units', async (req, res) => {
+  try {
+    if (!['admin', 'gestor', 'secretaria'].includes(req.user.role)) return res.status(403).json({ error: 'Acesso negado' });
+    await ensureSchema();
+    const { name, address } = req.body;
+    if (!name) return res.status(400).json({ error: 'Informe o nome da unidade' });
+    const unit = await pool.query('INSERT INTO clinic_units (name, address) VALUES ($1,$2) RETURNING *', [name, address || null]);
+    res.status(201).json(unit.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao criar unidade' });
+  }
+});
+
+router.post('/rooms', async (req, res) => {
+  try {
+    if (!['admin', 'gestor', 'secretaria'].includes(req.user.role)) return res.status(403).json({ error: 'Acesso negado' });
+    await ensureSchema();
+    const { unit_id, name } = req.body;
+    if (!unit_id || !name) return res.status(400).json({ error: 'Informe unidade e sala' });
+    const room = await pool.query('INSERT INTO clinic_rooms (unit_id, name) VALUES ($1,$2) RETURNING *', [unit_id, name]);
+    res.status(201).json(room.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao criar sala' });
+  }
+});
+
 router.get('/', async (req, res) => {
   try {
-    const { date, status, professional_id, patient_id } = req.query;
-    let query = `SELECT a.*, p.full_name as patient_name, pr.full_name as professional_name, pr.specialty
+    await ensureSchema();
+    const { date, status, professional_id, patient_id, from, to, unit_id } = req.query;
+    let query = `SELECT a.*, p.full_name as patient_name, pr.full_name as professional_name, pr.specialty,
+                        u.name as unit_name, rm.name as room_name
                  FROM appointments a
                  LEFT JOIN patients p ON a.patient_id = p.id
-                 LEFT JOIN professionals pr ON a.professional_id = pr.id`;
+                 LEFT JOIN professionals pr ON a.professional_id = pr.id
+                 LEFT JOIN clinic_units u ON a.unit_id = u.id
+                 LEFT JOIN clinic_rooms rm ON a.room_id = rm.id`;
     const params = [];
     const conditions = [];
 
@@ -103,9 +151,21 @@ router.get('/', async (req, res) => {
       conditions.push(`a.professional_id = $${params.length}`);
     }
 
-    if (date) {
+    if (from) {
+      params.push(from);
+      conditions.push(`a.date_time >= $${params.length}`);
+    }
+    if (to) {
+      params.push(to);
+      conditions.push(`a.date_time < $${params.length}`);
+    }
+    if (date && !from) {
       params.push(date);
       conditions.push(`DATE(a.date_time) = $${params.length}`);
+    }
+    if (unit_id) {
+      params.push(unit_id);
+      conditions.push(`a.unit_id = $${params.length}`);
     }
     if (status) {
       params.push(status);
@@ -135,7 +195,11 @@ router.post('/', async (req, res) => {
   try {
     await ensureSchema();
     let { patient_id, professional_id, date_time, duration_minutes, type, status, notes,
-          invite_new_patient, patient_name, patient_email } = req.body;
+          invite_new_patient, patient_name, patient_email, unit_id, room_id, recurrence, recurrence_until } = req.body;
+
+    const meta = agenda.typeMeta(type);
+    const normalizedStatus = agenda.normalizeStatus(status || 'agendado');
+    duration_minutes = duration_minutes || meta.duration;
 
     // A patient books only for themselves: ignore any patient_id from the body.
     if (req.user.role === 'paciente') {
@@ -157,16 +221,43 @@ router.post('/', async (req, res) => {
       patient_id = await resolveInvitedPatient(patient_name, patient_email);
     }
 
-    if (!patient_id) return res.status(400).json({ error: 'Paciente é obrigatório' });
+    const isBlock = meta.key === 'bloqueio';
+    if (!isBlock && !patient_id) return res.status(400).json({ error: 'Paciente é obrigatório' });
     if (!professional_id) return res.status(400).json({ error: 'Selecione um profissional' });
     if (!date_time) return res.status(400).json({ error: 'Informe a data e hora' });
 
-    const result = await pool.query(
-      `INSERT INTO appointments (patient_id, professional_id, date_time, duration_minutes, type, status, notes, is_first_free)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [patient_id, professional_id, date_time, duration_minutes || 30, type || 'Consulta', status || 'agendado', notes, isInvite]
-    );
-    const appointment = result.rows[0];
+    const occurrences = agenda.expandRecurrence(date_time, recurrence, recurrence_until);
+    if ((recurrence === 'daily' || recurrence === 'weekly' || recurrence === 'monthly') && occurrences.length < 2 && recurrence_until) {
+      return res.status(400).json({ error: 'A data final da recorrência precisa ser posterior ao início.' });
+    }
+    const seriesId = occurrences.length > 1 ? crypto.randomUUID() : null;
+
+    if (meta.key !== 'encaixe') {
+      for (const when of occurrences) {
+        const clash = await pool.query(
+          `SELECT id, type, date_time, duration_minutes FROM appointments
+           WHERE professional_id = $1 AND status <> 'cancelado'
+             AND date_time < $2::timestamp + ($3::text || ' minutes')::interval
+             AND date_time + (duration_minutes::text || ' minutes')::interval > $2::timestamp
+           LIMIT 1`,
+          [professional_id, when.toISOString(), duration_minutes]
+        );
+        if (clash.rows.length && clash.rows[0].type !== 'encaixe') {
+          return res.status(409).json({ error: 'Horário indisponível: já existe compromisso deste profissional nesse intervalo.' });
+        }
+      }
+    }
+
+    const created = [];
+    for (const when of occurrences) {
+      const result = await pool.query(
+        `INSERT INTO appointments (patient_id, professional_id, date_time, duration_minutes, type, status, notes, is_first_free, unit_id, room_id, color, recurrence, recurrence_until, series_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+        [isBlock ? null : patient_id, professional_id, when.toISOString(), duration_minutes, meta.key, normalizedStatus, notes, isInvite && created.length === 0, unit_id || null, room_id || null, meta.color, recurrence || 'none', recurrence_until || null, seriesId]
+      );
+      created.push(result.rows[0]);
+    }
+    const appointment = created[0];
 
     if (isInvite) {
       const prof = await pool.query('SELECT full_name, specialty FROM professionals WHERE id = $1', [professional_id]);
@@ -186,17 +277,53 @@ router.post('/', async (req, res) => {
       }).catch(e => console.error('[appointments] invite email failed:', e.message));
     }
 
-    res.status(201).json(appointment);
+    const hook = await whatsapp.notifyAppointment('appointment.created', {
+      appointment_id: appointment.id,
+      professional_id,
+      patient_id: appointment.patient_id,
+      date_time: appointment.date_time,
+      type: appointment.type,
+    });
+    if (hook.enabled) {
+      await pool.query('UPDATE appointments SET whatsapp_status = $1 WHERE id = $2', [hook.sent ? 'enviado' : 'falhou', appointment.id]);
+    }
+    calendar.pushOne({ ...appointment, patient_name }).catch((err) => console.warn('[calendar]', err.message));
+
+    res.status(201).json({ ...appointment, occurrences: created.length, series_id: seriesId });
   } catch (err) {
     console.error('[appointments] create error:', err.message);
     res.status(500).json({ error: 'Erro ao criar agendamento' });
   }
 });
 
+router.post('/:id/reschedule', async (req, res) => {
+  try {
+    await ensureSchema();
+    const { date_time } = req.body;
+    if (!date_time) return res.status(400).json({ error: 'Informe a nova data e hora' });
+    const current = await pool.query('SELECT * FROM appointments WHERE id = $1', [req.params.id]);
+    if (!current.rows.length) return res.status(404).json({ error: 'Agendamento não encontrado' });
+    if (PROFESSIONAL_ROLES.includes(req.user.role)) {
+      const own = await resolveProfessionalId(req.user);
+      if (current.rows[0].professional_id !== own) return res.status(403).json({ error: 'Acesso negado' });
+    }
+    const updated = await pool.query(
+      `UPDATE appointments SET date_time = $1, status = 'agendado', rescheduled_from = id, updated_at = NOW() WHERE id = $2 RETURNING *`,
+      [date_time, req.params.id]
+    );
+    calendar.pushOne(updated.rows[0]).catch((err) => console.warn('[calendar]', err.message));
+    res.json(updated.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao remarcar' });
+  }
+});
+
 router.put('/:id', async (req, res) => {
   try {
     await ensureSchema();
-    let { patient_id, professional_id, date_time, duration_minutes, type, status, notes } = req.body;
+    let { patient_id, professional_id, date_time, duration_minutes, type, status, notes, unit_id, room_id } = req.body;
+    const meta = type ? agenda.typeMeta(type) : null;
+    const normalizedStatus = status ? agenda.normalizeStatus(status) : null;
 
     // A professional cannot reassign an appointment to another professional.
     if (PROFESSIONAL_ROLES.includes(req.user.role)) {
@@ -205,14 +332,14 @@ router.put('/:id', async (req, res) => {
     }
 
     const result = await pool.query(
-      `UPDATE appointments SET patient_id=$1, professional_id=$2, date_time=$3, duration_minutes=$4,
-       type=$5, status=$6, notes=$7, updated_at=NOW() WHERE id=$8 RETURNING *`,
-      [patient_id, professional_id, date_time, duration_minutes, type, status, notes, req.params.id]
+      `UPDATE appointments SET patient_id=COALESCE($1, patient_id), professional_id=COALESCE($2, professional_id), date_time=COALESCE($3, date_time), duration_minutes=COALESCE($4, duration_minutes),
+       type=COALESCE($5, type), status=COALESCE($6, status), notes=COALESCE($7, notes), unit_id=COALESCE($8, unit_id), room_id=COALESCE($9, room_id), color=COALESCE($10, color), updated_at=NOW() WHERE id=$11 RETURNING *`,
+      [patient_id || null, professional_id, date_time, duration_minutes, meta ? meta.key : null, normalizedStatus, notes, unit_id || null, room_id || null, meta ? meta.color : null, req.params.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Agendamento não encontrado' });
 
     // When an invited patient's first free consultation is concluded, send the 5% discount email once.
-    if (status === 'concluido' && result.rows[0].is_first_free) {
+    if ((normalizedStatus === 'atendido' || status === 'concluido') && result.rows[0].is_first_free) {
       await maybeSendDiscountFollowup(req.params.id);
     }
 

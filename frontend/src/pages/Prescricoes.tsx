@@ -3,6 +3,8 @@ import { Plus, Eye, Trash2, Pill, Search, Loader2, ShieldCheck } from 'lucide-re
 import { api, type Prescription, type Patient, type Professional, type PrescriptionItem, type AnvisaMedication } from '../services/api'
 import { useToast } from '../components/Toast'
 import Modal from '../components/Modal'
+import MemedPrescription from '../components/MemedPrescription'
+import DocumentSigner from '../components/DocumentSigner'
 
 function MedicationAutocomplete({ value, onSelect, onChange }: {
   value: string
@@ -158,6 +160,9 @@ export default function Prescricoes() {
           <Plus className="w-4 h-4" /> Nova Prescrição
         </button>
       </div>
+
+      <MemedPrescription patient={patients.find(p => p.id === form.patient_id) || patients[0] || null} />
+      <DocumentSigner patients={patients} />
 
       <div className="space-y-3">
         {prescriptions.map(p => (

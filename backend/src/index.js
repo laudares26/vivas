@@ -21,6 +21,10 @@ const subscriptionsRouter = require('./routes/subscriptions');
 const companiesRouter = require('./routes/companies');
 const viviRouter = require('./routes/vivi');
 const medicamentosRouter = require('./routes/medicamentos');
+const calendarRouter = require('./routes/calendar');
+const aiProvider = require('./services/aiProvider');
+const { logAccess } = require('./services/auditLog');
+const { ensurePlatformSchema } = require('./config/ensureSchema');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -29,7 +33,15 @@ app.use(cors());
 
 // Stripe webhook needs raw body
 app.use('/api/subscriptions/webhook', express.raw({ type: 'application/json' }));
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
+
+app.use('/api', (req, res, next) => {
+  res.on('finish', () => {
+    if (!req.user) return;
+    logAccess({ userId: req.user.id, method: req.method, path: req.path, status: res.statusCode, ip: req.ip });
+  });
+  next();
+});
 
 // API routes
 app.use('/api/auth', authRouter);
@@ -57,6 +69,23 @@ app.use('/api/subscriptions', subscriptionsRouter); // handles own auth per rout
 app.use('/api/companies', companiesRouter); // handles own auth per route
 app.use('/api/vivi', authenticate, viviRouter);
 app.use('/api/medicamentos', authenticate, medicamentosRouter);
+app.use('/api/calendar', calendarRouter);
+app.use('/api/memed', require('./routes/memed'));
+app.use('/api/signature', require('./routes/signature'));
+app.use('/api/evolutions', authenticate, require('./routes/evolutions'));
+app.use('/api/clinical-documents', authenticate, require('./routes/clinicalDocuments'));
+app.use('/api/telemed', authenticate, require('./routes/telemed'));
+app.use('/api/mental', authenticate, require('./routes/mental'));
+app.use('/api/copilot', authenticate, require('./routes/copilot'));
+app.use('/api/lgpd', authenticate, require('./routes/lgpd'));
+app.use('/api/whatsapp', authenticate, require('./routes/whatsappRoutes'));
+const bookingRoutes = require('./routes/booking');
+app.use('/api/public/booking', bookingRoutes.publicRouter);
+app.use('/api/booking-settings', authenticate, bookingRoutes.settingsRouter);
+
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, ai: aiProvider.publicStatus() });
+});
 
 // Serve institutional site for vivasaudeinteligente.com.br
 const INSTITUTIONAL_HOSTS = ['vivasaudeinteligente.com.br', 'www.vivasaudeinteligente.com.br'];
@@ -99,4 +128,12 @@ if (process.env.NODE_ENV === 'production') {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`VIVAS API running on port ${PORT}`);
+  ensurePlatformSchema()
+    .then(() => require('./config/ensureClinicalSchema').ensureClinicalSchema())
+    .catch((err) => console.warn('[schema]', err.message));
+  // Lembrete de consulta por WhatsApp (24h antes). Só age se WHATSAPP_ENABLED e o transporte existirem.
+  const whatsapp = require('./services/whatsapp');
+  setInterval(() => {
+    whatsapp.runReminderSweep().catch((err) => console.warn('[whatsapp] lembrete', err.message));
+  }, 15 * 60 * 1000).unref();
 });

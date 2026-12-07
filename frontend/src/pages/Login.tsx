@@ -46,7 +46,8 @@ export default function Login() {
             <img src="/vivas-icon-branco.svg" alt="vivas" className="w-12 h-12 object-contain" />
           </div>
           <h1 className="font-display text-5xl font-extrabold mb-3">vivas</h1>
-          <p className="text-xl text-white/70 mb-8">Saúde preventiva inteligente</p>
+          <p className="text-xl text-white/80 mb-2">Saiba quem precisa voltar antes de piorar.</p>
+          <p className="text-sm text-white/60 mb-8">Apoio à decisão clínica. A decisão é sempre do médico.</p>
           <div className="max-w-md text-center text-white/60 space-y-2">
             <p>Cuide da sua saúde com suporte preventivo inteligente</p>
             <p className="text-sm">Dashboard &middot; Exames &middot; Teleconsulta &middot; Triagem &middot; Saúde Preventiva</p>
@@ -64,6 +65,7 @@ export default function Login() {
           </div>
 
           <h2 className="text-2xl font-display font-extrabold text-ink mb-1">Bem-vindo de volta</h2>
+          <p className="lg:hidden text-sm text-wine mb-2">Saiba quem precisa voltar antes de piorar.</p>
           <p className="text-muted text-sm mb-6">Faça login para acessar sua conta</p>
 
           {error && (
@@ -95,11 +97,13 @@ export default function Login() {
             </button>
           </form>
 
-          <div className="mt-6 text-center text-sm text-muted">
-            Não tem conta?{' '}
-            <a href="https://vivasaudeinteligente.com.br/#planos" className="text-wine font-semibold hover:underline">
-              Assine um plano
-            </a>
+          <div className="mt-6 text-center text-sm text-muted space-y-2">
+            <a href="/redefinir-senha" className="text-wine font-semibold hover:underline">Esqueci minha senha</a>
+            <p>
+              Não tem conta?{' '}
+              <a href="https://vivasaudeinteligente.com.br/#planos" className="text-wine font-semibold hover:underline">Assine um plano</a>
+            </p>
+            <a href="/privacidade" className="block text-xs text-muted hover:underline">Política de privacidade</a>
           </div>
 
 

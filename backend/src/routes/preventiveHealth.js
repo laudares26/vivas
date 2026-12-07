@@ -2,8 +2,78 @@ const express = require('express');
 const pool = require('../config/database');
 const { authenticate, authorize } = require('./auth');
 const { checkAndNotify, THRESHOLDS, classifyIndicator } = require('../services/notifications');
+const trendEngine = require('../services/trendEngine');
+
+const QUEUE_ROLES = ['admin', 'gestor', 'medico', 'psicologo', 'enfermagem', 'secretaria'];
 
 const router = express.Router();
+
+// GET /api/preventive-health/fila — active outreach queue from the trend engine.
+router.get('/fila', authenticate, async (req, res) => {
+  try {
+    if (!QUEUE_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'Acesso negado' });
+    const params = [];
+    let scope = '';
+    if (['medico', 'psicologo'].includes(req.user.role)) {
+      params.push(req.user.id);
+      scope = `AND u.id IN (SELECT patient_user_id FROM professional_patient_relationships WHERE professional_user_id = $1)`;
+    }
+    const people = await pool.query(
+      `SELECT DISTINCT u.id, u.full_name, u.email, p.id AS patient_id
+       FROM users u
+       LEFT JOIN patients p ON p.user_id = u.id OR p.email = u.email
+       WHERE u.role = 'paciente' AND u.active = true ${scope}
+       ORDER BY u.full_name
+       LIMIT 200`,
+      params
+    );
+    const ids = people.rows.map((p) => p.id);
+    const historyByUser = {};
+    if (ids.length) {
+      const indicators = await pool.query(
+        `SELECT patient_user_id, indicator_name, value, recorded_at
+         FROM health_indicators WHERE patient_user_id = ANY($1::uuid[])
+         ORDER BY recorded_at ASC`,
+        [ids]
+      );
+      for (const row of indicators.rows) {
+        if (!historyByUser[row.patient_user_id]) historyByUser[row.patient_user_id] = {};
+        const bucket = historyByUser[row.patient_user_id];
+        if (!bucket[row.indicator_name]) bucket[row.indicator_name] = [];
+        bucket[row.indicator_name].push({ value: Number(row.value), recorded_at: row.recorded_at });
+      }
+    }
+    const queue = [];
+    for (const person of people.rows) {
+      const decision = trendEngine.analyzeTrends(historyByUser[person.id] || {});
+      if (!decision || decision.level === 'verde') continue;
+      const markers = Object.values(decision.markers || {}).filter((m) => m.ativo).map((m) => ({
+        label: m.label, tau: m.tau, projecao_anos: m.projecao_anos, consumo: m.consumo, fora_faixa: m.fora_faixa,
+      }));
+      queue.push({
+        user_id: person.id,
+        patient_id: person.patient_id,
+        full_name: person.full_name,
+        email: person.email,
+        level: decision.level,
+        top_axis: decision.top_axis,
+        markers,
+        fictional: /fict/i.test(person.full_name) || /fict/i.test(person.email || ''),
+        schedule_path: person.patient_id ? `/agendamentos?tipo=retorno&patient_id=${person.patient_id}` : '/agendamentos?tipo=retorno',
+      });
+    }
+    queue.sort((a, b) => (a.level === b.level ? a.full_name.localeCompare(b.full_name) : (a.level === 'vermelho' ? -1 : 1)));
+    res.json({
+      tagline: 'Saiba quem precisa voltar antes de piorar.',
+      disclaimer: 'Fila de apoio. Não promete desfecho clínico. A decisão de chamar o paciente é do profissional.',
+      total: queue.length,
+      items: queue,
+    });
+  } catch (err) {
+    console.error('[fila]', err);
+    res.status(500).json({ error: 'Erro ao montar a fila de busca ativa' });
+  }
+});
 
 // POST /api/preventive-health/indicators — submit indicators and trigger alerts
 router.post('/indicators', authenticate, async (req, res) => {

@@ -10,7 +10,7 @@
 const vertexMedgemma = require('./vertexMedgemma');
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const DEFAULT_MODEL = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+const DEFAULT_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 
 function preferVertex() {
   const p = (process.env.LLM_PROVIDER || 'groq').toLowerCase();
@@ -23,7 +23,7 @@ function groqConfigured() {
 
 // True when ANY provider can serve a request. The routes gate LLM usage on this.
 function isConfigured() {
-  return (preferVertex() && vertexMedgemma.isConfigured()) || groqConfigured();
+  return require('./aiProvider').isConfigured();
 }
 
 // Which provider actually served the most recent chatCompletion call, so callers
@@ -34,57 +34,13 @@ function getLastProvider() { return lastProvider; }
 function getLastModel() { return lastModel; }
 
 async function chatCompletion(messages, options = {}) {
-  // Route to MedGemma/Vertex when selected and configured. Only record the
-  // provenance AFTER a successful call — a failed/degenerate MedGemma response
-  // falls back downstream and must not be mislabeled as "medgemma".
-  if (preferVertex() && vertexMedgemma.isConfigured()) {
-    const out = await vertexMedgemma.chatCompletion(messages, options);
-    lastProvider = 'medgemma';
-    lastModel = process.env.VERTEX_MEDGEMMA_MODEL || 'medgemma';
-    return out;
-  }
-
-  if (!groqConfigured()) {
-    throw new Error('no LLM provider configured (set LLM_PROVIDER + credentials)');
-  }
-
-  lastProvider = 'groq';
-  lastModel = options.model || DEFAULT_MODEL;
-
-  const body = {
-    model: options.model || DEFAULT_MODEL,
-    messages,
-    temperature: options.temperature != null ? options.temperature : 0.5,
-    max_tokens: options.maxTokens || 900,
-    top_p: options.topP != null ? options.topP : 0.9,
-  };
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 30000);
-
-  try {
-    const res = await fetch(GROQ_API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`Groq API error ${res.status}: ${errText.slice(0, 300)}`);
-    }
-
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) throw new Error('Groq API returned empty response');
-    return content.trim();
-  } finally {
-    clearTimeout(timeout);
-  }
+  const out = await require('./aiProvider').complete(messages, {
+    ...options,
+    purpose: options.purpose || 'assistant',
+  });
+  lastProvider = out.provider === 'vertex' ? 'medgemma' : out.provider;
+  lastModel = out.model;
+  return out.text;
 }
 
 // System prompt that scopes Vivi to health, psychiatry and psychology,
@@ -137,7 +93,7 @@ async function analyzeExamIndicators(indicators, extractedText) {
 Gere uma analise preventiva educativa em portugues do Brasil com base nos indicadores extraidos de um exame.
 
 REGRAS:
-1. NAO forneca diagnostico medico definitivo — apenas orientacao preventiva educativa.
+1. Isto e APOIO a decisao clinica, nunca diagnostico nem prescricao. A decisao e sempre do medico (CFM 2.454/2026).
 2. Explique de forma simples o que cada indicador alterado significa e possiveis implicacoes preventivas.
 3. Sugira acoes preventivas gerais (habitos, acompanhamento) sem prescrever medicamentos ou doses.
 4. Sempre reforce que o paciente deve confirmar com um profissional de saude (medico) pela vivas.

@@ -178,6 +178,20 @@ export default function Profissionais() {
               <input className="input-field" placeholder="CRM-MG 12345" value={editing.professional_id || ''} onChange={e => updateField('professional_id', e.target.value)} />
             </div>
           </div>
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Nascimento</label>
+              <input type="date" className="input-field" value={(editing.birth_date || '').slice(0, 10)} onChange={e => updateField('birth_date', e.target.value)} />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Número do CRM</label>
+              <input className="input-field" value={editing.crm_number || ''} onChange={e => updateField('crm_number', e.target.value)} />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">UF</label>
+              <input className="input-field" maxLength={2} value={editing.crm_uf || ''} onChange={e => updateField('crm_uf', e.target.value.toUpperCase())} />
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Categoria *</label>

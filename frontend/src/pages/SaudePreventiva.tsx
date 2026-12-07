@@ -183,8 +183,8 @@ export default function SaudePreventiva() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl md:text-2xl font-bold text-gray-900">Saúde Preventiva</h1>
-        <p className="text-gray-500 text-sm mt-1">Monitoramento contínuo da sua saúde com suporte preventivo inteligente</p>
+        <h1 className="text-xl md:text-2xl font-bold text-gray-900">Painel de tendência</h1>
+        <p className="text-gray-500 text-sm mt-1">Saiba quem precisa voltar antes de piorar. Apoio à leitura da série, sem promessa de desfecho.</p>
       </div>
 
       {/* Tabs */}

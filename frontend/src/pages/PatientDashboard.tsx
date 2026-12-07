@@ -415,6 +415,26 @@ export default function PatientDashboard() {
                     <p className="text-xs opacity-80">{uploadResult.indicators_found} indicador(es) extraido(s)</p>
                   </div>
                 </div>
+                {uploadResult.error && (
+                  <div className="bg-red-50 border border-red-200 p-3 rounded-xl text-sm text-red-700">{uploadResult.error}</div>
+                )}
+                {uploadResult.structured?.results && uploadResult.structured.results.length > 0 && (
+                  <div className="bg-white border border-wine-line p-4 rounded-xl overflow-x-auto">
+                    <p className="font-semibold text-sm text-ink mb-2">Leitura estruturada (apoio)</p>
+                    <table className="w-full text-xs">
+                      <tbody>
+                        {uploadResult.structured.results.map((row, i) => (
+                          <tr key={i} className="border-t border-gray-100">
+                            <td className="py-1 pr-2">{row.exam}</td>
+                            <td className="py-1 font-semibold">{row.value} {row.unit}</td>
+                            <td className="py-1 text-muted">{row.flag}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="text-[11px] text-muted mt-2">{uploadResult.disclaimer || uploadResult.structured.disclaimer}</p>
+                  </div>
+                )}
                 {uploadResult.comparative?.analysis ? (
                   <div className="bg-wine-soft p-4 rounded-xl">
                     <p className="font-semibold text-sm text-wine mb-2">Analise preventiva (todo o seu historico de exames):</p>

@@ -5,7 +5,7 @@ function getAuthHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+export async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${url}`, {
     headers: { 'Content-Type': 'application/json', ...getAuthHeaders(), ...options?.headers },
     ...options,
@@ -36,9 +36,23 @@ export const api = {
 
   // Appointments
   getAppointments: (params?: string) => request<Appointment[]>(`/appointments${params ? `?${params}` : ''}`),
-  createAppointment: (data: Partial<Appointment>) => request<Appointment>('/appointments', { method: 'POST', body: JSON.stringify(data) }),
+  getAgendaMeta: () => request<AgendaMeta>('/appointments/meta'),
+  createAppointment: (data: Partial<Appointment> & Record<string, unknown>) => request<Appointment>('/appointments', { method: 'POST', body: JSON.stringify(data) }),
   updateAppointment: (id: string, data: Partial<Appointment>) => request<Appointment>(`/appointments/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  rescheduleAppointment: (id: string, date_time: string) => request<Appointment>(`/appointments/${id}/reschedule`, { method: 'POST', body: JSON.stringify({ date_time }) }),
   deleteAppointment: (id: string) => request<void>(`/appointments/${id}`, { method: 'DELETE' }),
+  getFila: () => request<FilaResponse>('/preventive-health/fila'),
+  getCalendarStatus: (professionalId?: string) => request<CalendarStatus>(`/calendar/status${professionalId ? `?professional_id=${professionalId}` : ''}`),
+  startGoogleCalendar: (professionalId?: string) => request<{ url: string }>(`/calendar/google/start${professionalId ? `?professional_id=${professionalId}` : ''}`),
+  startOutlookCalendar: (professionalId?: string) => request<{ url: string }>(`/calendar/outlook/start${professionalId ? `?professional_id=${professionalId}` : ''}`),
+  syncCalendar: (professionalId?: string) => request<Record<string, unknown>>('/calendar/sync', { method: 'POST', body: JSON.stringify({ professional_id: professionalId }) }),
+  analyzeDicomStudy: (id: string) => request<DicomAnalysis>(`/dicom/studies/${id}/analyze`, { method: 'POST' }),
+  memedStatus: () => request<{ enabled: boolean; script_configured: boolean; can_prescribe: boolean; script_url: string }>('/memed/status'),
+  memedToken: () => request<{ token: string; script_url: string }>('/memed/token'),
+  memedEvent: (data: { event: string; patient_id: string; prescription: unknown }) => request<{ id: string }>('/memed/events', { method: 'POST', body: JSON.stringify(data) }),
+  signatureStatus: () => request<{ cloud: boolean; a1_storage: boolean; test_allowed: boolean; validator_url: string; has_certificate: boolean }>('/signature/status'),
+  signDocument: (data: { kind: string; patient_id?: string; title?: string; body?: string; mode?: 'test' | 'a1' }) =>
+    request<{ id: string; test_only: boolean; validation_url: string; sha256: string }>('/signature/documents', { method: 'POST', body: JSON.stringify(data) }),
 
   // Medical Records
   getMedicalRecords: (params?: string) => request<MedicalRecord[]>(`/medical-records${params ? `?${params}` : ''}`),
@@ -169,13 +183,47 @@ export interface Professional {
   specialty: string; cnes: string; phone: string; email: string; schedule: string;
   consultations_month: number; rating: number; active: boolean;
   created_at: string; updated_at: string;
+  birth_date?: string; crm_number?: string; crm_uf?: string;
 }
 
 export interface Appointment {
   id: string; patient_id: string; professional_id: string; date_time: string; duration_minutes: number;
   type: string; status: string; notes: string; patient_name: string; professional_name: string;
   specialty: string; created_at: string; is_first_free?: boolean;
-  invite_new_patient?: boolean; patient_email?: string;
+  invite_new_patient?: boolean; patient_email?: string; patient_name_input?: string;
+  unit_id?: string; room_id?: string; unit_name?: string; room_name?: string; color?: string;
+  recurrence?: string; recurrence_until?: string; series_id?: string;
+}
+
+export interface AgendaMeta {
+  types: Record<string, { label: string; duration: number; color: string }>;
+  statuses: string[];
+  units: Array<{ id: string; name: string; rooms: Array<{ id: string; name: string }> }>;
+  calendar: { google: { enabled: boolean }; outlook: { enabled: boolean }; whatsapp: { enabled: boolean } };
+}
+
+export interface CalendarStatus {
+  google: { enabled: boolean };
+  outlook: { enabled: boolean };
+  whatsapp: { enabled: boolean };
+  connected: { google: boolean; outlook: boolean };
+  professional_id: string | null;
+}
+
+export interface FilaItem {
+  user_id: string; patient_id: string | null; full_name: string; email: string;
+  level: 'amarelo' | 'vermelho'; top_axis: string | null; fictional: boolean;
+  schedule_path: string;
+  markers: Array<{ label: string; tau?: number; projecao_anos?: number | null; consumo?: number; fora_faixa?: boolean }>;
+}
+
+export interface FilaResponse {
+  tagline: string; disclaimer: string; total: number; items: FilaItem[];
+}
+
+export interface DicomAnalysis {
+  narrative?: string; summary_apoio?: string; imaging_note?: string; disclaimer?: string;
+  error?: string | null; provider?: string | null; model?: string | null;
 }
 
 export interface MedicalRecord {
@@ -224,6 +272,17 @@ export interface ExamUploadResult {
   indicators_found: number;
   indicators: Array<{ name: string; value: number }>;
   ai_analysis: string;
+  structured?: {
+    results?: Array<{ exam: string; value: string | number; unit?: string; reference_range?: string; flag?: string; date?: string | null }>;
+    disclaimer?: string;
+    error?: string | null;
+    provider?: string | null;
+    model?: string | null;
+    summary_apoio?: string;
+    imaging_note?: string;
+  } | null;
+  error?: string | null;
+  disclaimer?: string;
   comparative?: {
     trends: ExamTrend[];
     alerts: Array<{ label: string; value: number; unit: string; status: string; delta: number | null; direction: string; worsening: boolean }>;

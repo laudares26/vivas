@@ -6,6 +6,7 @@ import { useToast } from '../components/Toast'
 import AnalysisBadge from '../components/AnalysisBadge'
 import TrendDecisionBanner from '../components/TrendDecisionBanner'
 import Modal from '../components/Modal'
+import PatientClinicalPanel from '../components/PatientClinicalPanel'
 
 // Default the teleconsult to tomorrow at 08:00 (local), formatted for datetime-local.
 function defaultTeleconsultSlot(): string {
@@ -22,6 +23,8 @@ const TYPE_CONFIG: Record<string, { icon: typeof FileText; color: string; bg: st
   medicamento: { icon: Pill, color: 'text-green-600', bg: 'bg-green-100' },
   vacina: { icon: Syringe, color: 'text-cyan-600', bg: 'bg-cyan-100' },
   alergia: { icon: AlertTriangle, color: 'text-red-600', bg: 'bg-red-100' },
+  evolucao: { icon: Stethoscope, color: 'text-indigo-600', bg: 'bg-indigo-100' },
+  documento: { icon: FileText, color: 'text-amber-700', bg: 'bg-amber-100' },
 }
 
 export default function Prontuario() {
@@ -188,6 +191,8 @@ export default function Prontuario() {
                   </div>
                 )}
               </div>
+
+              <PatientClinicalPanel patientId={selectedPatient.id} onChanged={() => loadEntries(selectedPatient.id)} />
 
               {/* Historical AI analysis: considers ALL of the patient's exams */}
               <div className="card">

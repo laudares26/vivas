@@ -2,7 +2,7 @@ import { NavLink } from 'react-router-dom'
 import {
   LayoutDashboard, Users, UserCog, CalendarDays, Stethoscope, FileText,
   TestTubeDiagonal, ClipboardList, Video, Brain, Bot, Activity,
-  ChevronLeft, ChevronRight, Heart, Tag, Settings, UsersRound, LogOut, Layers, Building2
+  ChevronLeft, ChevronRight, Heart, Tag, Settings, UsersRound, LogOut, Layers, Building2, Shield, Link2, NotebookPen
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 
@@ -14,24 +14,31 @@ interface NavItem {
   badge?: number
 }
 
+const STAFF = ['admin', 'gestor', 'medico', 'psicologo', 'enfermagem', 'secretaria']
+const CLINICAL = ['admin', 'gestor', 'medico', 'psicologo', 'enfermagem']
+
 const clinicalLinks: NavItem[] = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/pacientes', icon: Users, label: 'Pacientes', roles: ['admin', 'medico', 'psicologo'] },
-  { to: '/profissionais', icon: UserCog, label: 'Profissionais', roles: ['admin'] },
-  { to: '/agendamentos', icon: CalendarDays, label: 'Agendamentos' },
-  { to: '/atendimento', icon: Stethoscope, label: 'Atendimento Medico', roles: ['admin', 'medico', 'psicologo'] },
-  { to: '/prontuario', icon: FileText, label: 'Prontuario Eletronico', roles: ['admin', 'medico', 'psicologo'] },
-  { to: '/exames', icon: TestTubeDiagonal, label: 'Exames e Laudos', roles: ['admin', 'medico', 'psicologo'] },
+  { to: '/pacientes', icon: Users, label: 'Pacientes', roles: STAFF },
+  { to: '/profissionais', icon: UserCog, label: 'Profissionais', roles: ['admin', 'gestor'] },
+  { to: '/agendamentos', icon: CalendarDays, label: 'Agenda' },
+  { to: '/atendimento', icon: Stethoscope, label: 'Atendimento', roles: CLINICAL },
+  { to: '/prontuario', icon: FileText, label: 'Prontuario', roles: CLINICAL },
+  { to: '/exames', icon: TestTubeDiagonal, label: 'Exames e Laudos', roles: CLINICAL },
   { to: '/dicom', icon: Layers, label: 'vivas DICOM', roles: ['admin', 'medico', 'psicologo'] },
   { to: '/prescricoes', icon: ClipboardList, label: 'Receitas e Prescricoes', roles: ['admin', 'medico'] },
   { to: '/teleconsulta', icon: Video, label: 'Teleconsulta' },
   { to: '/vivi', icon: Bot, label: 'Vivi', roles: ['paciente'] },
   { to: '/mental', icon: Heart, label: 'Saude Mental', roles: ['paciente'] },
+  { to: '/sessoes', icon: NotebookPen, label: 'Sessões (Psicologia)', roles: ['psicologo'] },
+  { to: '/agendamento-online', icon: Link2, label: 'Agendamento online', roles: ['admin', 'gestor', 'secretaria', 'medico', 'psicologo'] },
+  { to: '/meus-dados', icon: Shield, label: 'Meus dados (LGPD)', roles: ['paciente'] },
 ]
 
 const aiLinks: NavItem[] = [
-  { to: '/triagem', icon: Brain, label: 'Triagem Inteligente', roles: ['admin', 'medico', 'psicologo'] },
-  { to: '/assistente', icon: Bot, label: 'Assistente Inteligente (Apoio)', roles: ['admin', 'medico'] },
+  { to: '/fila', icon: Activity, label: 'Busca ativa', roles: STAFF },
+  { to: '/triagem', icon: Brain, label: 'Triagem Inteligente', roles: CLINICAL },
+  { to: '/assistente', icon: Bot, label: 'Assistente (Apoio)', roles: ['admin', 'medico'] },
   { to: '/predicao', icon: Activity, label: 'Suporte Preventivo', roles: ['admin', 'medico'] },
   { to: '/saude-preventiva', icon: Heart, label: 'Saude Preventiva' },
 ]
@@ -44,7 +51,8 @@ const rhLinks: NavItem[] = [
 
 const adminLinks: NavItem[] = [
   { to: '/cupons', icon: Tag, label: 'Cupons e Promoções', roles: ['admin', 'marketing_admin'] },
-  { to: '/usuarios', icon: UsersRound, label: 'Usuários', roles: ['admin'] },
+  { to: '/usuarios', icon: UsersRound, label: 'Gestor de usuários', roles: ['admin', 'gestor'] },
+  { to: '/lgpd', icon: Shield, label: 'Pedidos LGPD', roles: ['admin', 'gestor'] },
   { to: '/configuracoes', icon: Settings, label: 'Configurações', roles: ['admin'] },
   { to: '/empresas', icon: Building2, label: 'Empresas', roles: ['admin'] },
 ]

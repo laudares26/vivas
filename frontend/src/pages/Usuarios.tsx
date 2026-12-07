@@ -6,14 +6,19 @@ import Modal from '../components/Modal'
 
 interface UserRecord {
   id: string; email: string; full_name: string; role: string; avatar_color: string; active: boolean; created_at: string
+  cpf?: string; birth_date?: string; council_type?: string; council_number?: string; council_uf?: string
 }
 
 const ROLES = [
   { value: 'admin', label: 'Administrador', color: 'bg-red-100 text-red-700' },
+  { value: 'gestor', label: 'Gestor', color: 'bg-orange-100 text-orange-700' },
   { value: 'medico', label: 'Médico', color: 'bg-blue-100 text-blue-700' },
+  { value: 'enfermagem', label: 'Enfermagem', color: 'bg-teal-100 text-teal-700' },
   { value: 'psicologo', label: 'Psicólogo', color: 'bg-pink-100 text-pink-700' },
+  { value: 'secretaria', label: 'Secretária', color: 'bg-indigo-100 text-indigo-700' },
   { value: 'paciente', label: 'Paciente', color: 'bg-gray-100 text-gray-700' },
   { value: 'marketing_admin', label: 'Marketing', color: 'bg-amber-100 text-amber-700' },
+  { value: 'rh', label: 'RH', color: 'bg-lime-100 text-lime-800' },
 ]
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api'
@@ -26,6 +31,8 @@ export default function Usuarios() {
   const [editing, setEditing] = useState<Partial<UserRecord>>({})
   const [isEdit, setIsEdit] = useState(false)
   const [newPassword, setNewPassword] = useState('')
+  const [audit, setAudit] = useState<Array<{ id: string; action: string; actor_name?: string; created_at: string; entity_id?: string }>>([])
+  const [resetLink, setResetLink] = useState('')
   const { token } = useAuth()
   const { addToast } = useToast()
 
@@ -35,6 +42,8 @@ export default function Usuarios() {
       const res = await fetch(`${API_BASE}/auth/users`, { headers: { Authorization: `Bearer ${token}` } })
       if (!res.ok) throw new Error()
       setUsers(await res.json())
+      const auditRes = await fetch(`${API_BASE}/auth/audit`, { headers: { Authorization: `Bearer ${token}` } })
+      if (auditRes.ok) setAudit(await auditRes.json())
     } catch { addToast('error', 'Erro ao carregar usuários') }
     finally { setLoading(false) }
   }
@@ -55,7 +64,11 @@ export default function Usuarios() {
         const res = await fetch(`${API_BASE}/auth/users/${editing.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ full_name: editing.full_name, role: editing.role, active: editing.active }),
+          body: JSON.stringify({
+            full_name: editing.full_name, role: editing.role, active: editing.active, password: newPassword || undefined,
+            cpf: editing.cpf, birth_date: editing.birth_date, council_type: editing.council_type || 'CRM',
+            council_number: editing.council_number, council_uf: editing.council_uf,
+          }),
         })
         if (!res.ok) throw new Error((await res.json()).error)
         addToast('success', 'Usuário atualizado')
@@ -97,7 +110,7 @@ export default function Usuarios() {
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Gerenciamento de Usuários</h1>
+          <h1 className="text-2xl font-bold text-gray-900">Gestor de usuários</h1>
           <p className="text-gray-500 text-sm mt-1">{users.length} usuários cadastrados</p>
         </div>
         <button onClick={openNew} className="btn-primary flex items-center gap-2">
@@ -187,9 +200,43 @@ export default function Usuarios() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Senha</label>
-                <input type="password" className="input-field" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Mínimo 6 caracteres" />
+                <input type="password" className="input-field" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Mínimo 8 caracteres" />
               </div>
             </>
+          )}
+          {isEdit && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Nova senha (opcional)</label>
+              <input type="password" className="input-field" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Deixe em branco para manter" />
+              <button type="button" className="text-sm text-wine mt-2" onClick={async () => {
+                if (!editing.id) return
+                const res = await fetch(`${API_BASE}/auth/users/${editing.id}/reset-link`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+                const body = await res.json()
+                if (!res.ok) addToast('error', body.error || 'Falha ao gerar link')
+                else setResetLink(body.reset_url)
+              }}>Gerar link de redefinição</button>
+              {resetLink && <p className="text-xs break-all mt-2 bg-gray-50 p-2 rounded">{resetLink}</p>}
+            </div>
+          )}
+          {(editing.role === 'medico' || editing.role === 'enfermagem') && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">CPF</label>
+                <input className="input-field" value={editing.cpf || ''} onChange={e => setEditing(p => ({ ...p, cpf: e.target.value }))} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Nascimento</label>
+                <input type="date" className="input-field" value={(editing.birth_date || '').slice(0, 10)} onChange={e => setEditing(p => ({ ...p, birth_date: e.target.value }))} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">CRM / conselho</label>
+                <input className="input-field" value={editing.council_number || ''} onChange={e => setEditing(p => ({ ...p, council_number: e.target.value }))} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">UF</label>
+                <input className="input-field" maxLength={2} value={editing.council_uf || ''} onChange={e => setEditing(p => ({ ...p, council_uf: e.target.value.toUpperCase() }))} />
+              </div>
+            </div>
           )}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Perfil</label>
@@ -203,6 +250,20 @@ export default function Usuarios() {
           </div>
         </div>
       </Modal>
+
+      <section className="card">
+        <h2 className="font-semibold text-gray-900 mb-3">Auditoria recente</h2>
+        {audit.length === 0 ? <p className="text-sm text-gray-500">Nenhum evento ainda.</p> : (
+          <ul className="text-sm space-y-2">
+            {audit.slice(0, 12).map(item => (
+              <li key={item.id} className="flex justify-between gap-3 border-b border-gray-50 pb-2">
+                <span>{item.actor_name || 'Sistema'} · {item.action}</span>
+                <span className="text-xs text-gray-400">{new Date(item.created_at).toLocaleString('pt-BR')}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   )
 }

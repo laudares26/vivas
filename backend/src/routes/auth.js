@@ -99,7 +99,10 @@ router.post('/login', async (req, res) => {
 // POST /api/auth/register (public self-registration — requires plan subscription)
 router.post('/register', async (req, res) => {
   try {
-    const { email, password, full_name, avatar_color, sessionId, plan } = req.body;
+    const { email, password, full_name, avatar_color, sessionId, plan, lgpd_consent } = req.body;
+    if (!lgpd_consent) {
+      return res.status(400).json({ error: 'É necessário aceitar a política de privacidade para criar a conta.' });
+    }
 
     // Verify Stripe session if provided (plan-gated registration)
     let validPlan = null;
@@ -141,8 +144,8 @@ router.post('/register', async (req, res) => {
     }
     const password_hash = await bcrypt.hash(password, 10);
     const result = await pool.query(
-      `INSERT INTO users (email, password_hash, full_name, role, avatar_color)
-       VALUES ($1, $2, $3, 'paciente', $4) RETURNING id, email, full_name, role, avatar_color`,
+      `INSERT INTO users (email, password_hash, full_name, role, avatar_color, lgpd_consent_at)
+       VALUES ($1, $2, $3, 'paciente', $4, NOW()) RETURNING id, email, full_name, role, avatar_color`,
       [email, password_hash, full_name, avatar_color || '#7B1E3C']
     );
     const user = result.rows[0];
@@ -195,15 +198,31 @@ router.post('/register', async (req, res) => {
   }
 });
 
-const VALID_ROLES = ['admin', 'medico', 'psicologo', 'paciente', 'marketing_admin', 'rh'];
+const VALID_ROLES = ['admin', 'gestor', 'medico', 'enfermagem', 'psicologo', 'secretaria', 'paciente', 'marketing_admin', 'rh'];
+const MANAGER_ROLES = ['admin', 'gestor'];
+
+const { logAudit } = require('../services/auditLog');
+const { createResetToken, consumeResetToken } = require('../services/passwordReset');
+
+function canManageUsers(req, res, next) {
+  if (!MANAGER_ROLES.includes(req.user.role)) return res.status(403).json({ error: 'Acesso negado' });
+  next();
+}
+
+function assertRoleChange(actor, targetRole, nextRole) {
+  if (nextRole && !VALID_ROLES.includes(nextRole)) return 'Perfil inválido';
+  if (actor.role === 'gestor' && (targetRole === 'admin' || nextRole === 'admin')) {
+    return 'Gestor não altera contas de administrador';
+  }
+  return null;
+}
 
 // POST /api/auth/users (admin only — create user with any role)
-router.post('/users', authenticate, authorize('admin'), async (req, res) => {
+router.post('/users', authenticate, canManageUsers, async (req, res) => {
   try {
     const { email, password, full_name, role = 'paciente', avatar_color } = req.body;
-    if (!VALID_ROLES.includes(role)) {
-      return res.status(400).json({ error: 'Perfil inválido' });
-    }
+    const denied = assertRoleChange(req.user, null, role);
+    if (denied) return res.status(400).json({ error: denied });
     const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
     if (existing.rows.length > 0) {
       return res.status(400).json({ error: 'Email já cadastrado' });
@@ -215,6 +234,7 @@ router.post('/users', authenticate, authorize('admin'), async (req, res) => {
       [email, password_hash, full_name, role, avatar_color || '#0057B8']
     );
     res.status(201).json(result.rows[0]);
+    await logAudit({ actorId: req.user.id, action: 'user.create', entityType: 'user', entityId: result.rows[0].id, detail: { email, role }, ip: req.ip });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -255,42 +275,155 @@ router.get('/me', authenticate, async (req, res) => {
   }
 });
 
-// GET /api/auth/users (admin only)
-router.get('/users', authenticate, authorize('admin'), async (req, res) => {
+// GET /api/auth/users
+router.get('/users', authenticate, canManageUsers, async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT id, email, full_name, role, avatar_color, active, created_at FROM users ORDER BY created_at DESC'
+      'SELECT id, email, full_name, role, avatar_color, active, created_at, cpf, birth_date, council_type, council_number, council_uf FROM users ORDER BY created_at DESC'
     );
+    await logAudit({ actorId: req.user.id, action: 'user.list', entityType: 'user', detail: { count: result.rows.length }, ip: req.ip });
     res.json(result.rows);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// PUT /api/auth/users/:id (admin only)
-router.put('/users/:id', authenticate, authorize('admin'), async (req, res) => {
+router.get('/audit', authenticate, canManageUsers, async (req, res) => {
   try {
-    const { full_name, role, active } = req.body;
-    if (role !== undefined && role !== null && !VALID_ROLES.includes(role)) {
-      return res.status(400).json({ error: 'Perfil inválido' });
+    const { rows } = await pool.query(
+      `SELECT a.id, a.action, a.entity_type, a.entity_id, a.detail, a.created_at, u.full_name AS actor_name, u.email AS actor_email
+       FROM audit_log a LEFT JOIN users u ON u.id = a.actor_user_id
+       ORDER BY a.created_at DESC LIMIT 80`
+    );
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao ler auditoria' });
+  }
+});
+
+router.get('/access-log', authenticate, authorize('admin'), async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT l.id, l.method, l.path, l.status, l.created_at, u.full_name, u.email
+       FROM access_log l LEFT JOIN users u ON u.id = l.user_id
+       ORDER BY l.created_at DESC LIMIT 80`
+    );
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: 'Erro ao ler registros de acesso' });
+  }
+});
+
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const found = email ? await pool.query('SELECT id FROM users WHERE lower(email) = $1 AND active = true', [email]) : { rows: [] };
+    if (found.rows.length) {
+      const link = await createResetToken(found.rows[0].id);
+      console.log(`[auth] link de redefinição emitido para ${email}`);
+      try {
+        const { sendRawEmail } = require('../services/notifications');
+        await sendRawEmail({
+          to: email,
+          subject: 'vivas - redefinição de senha',
+          html: `<p>Para definir uma nova senha, abra este link nas próximas 48 horas:</p><p><a href="${link.url}">Redefinir senha</a></p>`,
+        });
+      } catch (err) {
+        console.warn('[auth] reset email', err.message);
+      }
+    }
+    res.json({ ok: true, message: 'Se o e-mail existir, enviaremos um link de redefinição.' });
+  } catch (err) {
+    res.status(500).json({ error: 'Não foi possível iniciar a redefinição.' });
+  }
+});
+
+router.post('/reset-password', async (req, res) => {
+  try {
+    await consumeResetToken(req.body.token, req.body.password);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || 'Não foi possível redefinir a senha.' });
+  }
+});
+
+router.post('/users/:id/reset-link', authenticate, canManageUsers, async (req, res) => {
+  try {
+    const target = await pool.query('SELECT id, role, email FROM users WHERE id = $1', [req.params.id]);
+    if (!target.rows.length) return res.status(404).json({ error: 'Usuário não encontrado' });
+    const denied = assertRoleChange(req.user, target.rows[0].role, null);
+    if (denied) return res.status(403).json({ error: denied });
+    const link = await createResetToken(target.rows[0].id);
+    await logAudit({ actorId: req.user.id, action: 'user.reset_link', entityType: 'user', entityId: target.rows[0].id, ip: req.ip });
+    res.json({ reset_url: link.url, expires_at: link.expires_at });
+  } catch (err) {
+    res.status(500).json({ error: 'Não foi possível gerar o link.' });
+  }
+});
+
+router.put('/users/:id', authenticate, canManageUsers, async (req, res) => {
+  try {
+    const existing = await pool.query('SELECT id, role FROM users WHERE id = $1', [req.params.id]);
+    if (!existing.rows.length) return res.status(404).json({ error: 'Usuário não encontrado' });
+    const { full_name, role, active, password, cpf, birth_date, council_type, council_number, council_uf } = req.body;
+    const denied = assertRoleChange(req.user, existing.rows[0].role, role);
+    if (denied) return res.status(403).json({ error: denied });
+    if (req.user.id === req.params.id && active === false) {
+      return res.status(400).json({ error: 'Você não pode desativar a própria conta.' });
+    }
+    let passwordHash = null;
+    if (password) {
+      if (String(password).length < 8) return res.status(400).json({ error: 'Senha precisa ter pelo menos 8 caracteres.' });
+      passwordHash = await bcrypt.hash(password, 10);
     }
     const result = await pool.query(
-      `UPDATE users SET full_name = COALESCE($1, full_name), role = COALESCE($2, role), 
-       active = COALESCE($3, active), updated_at = NOW() WHERE id = $4 
+      `UPDATE users SET full_name = COALESCE($1, full_name), role = COALESCE($2, role),
+       active = COALESCE($3, active), password_hash = COALESCE($4, password_hash), updated_at = NOW() WHERE id = $5
        RETURNING id, email, full_name, role, avatar_color, active`,
-      [full_name, role, active, req.params.id]
+      [full_name, role, active, passwordHash, req.params.id]
     );
-    if (result.rows.length === 0) return res.status(404).json({ error: 'Usuário não encontrado' });
-    res.json(result.rows[0]);
+    await pool.query(
+      `UPDATE users SET cpf = COALESCE($1, cpf), birth_date = COALESCE($2, birth_date),
+       council_type = COALESCE($3, council_type), council_number = COALESCE($4, council_number),
+       council_uf = COALESCE($5, council_uf) WHERE id = $6`,
+      [cpf || null, birth_date || null, council_type || null, council_number || null, council_uf || null, req.params.id]
+    );
+    const refreshed = await pool.query('SELECT id, email, full_name, role FROM users WHERE id = $1', [req.params.id]);
+    if (refreshed.rows[0]?.role === 'medico') {
+      await pool.query(
+        `UPDATE professionals SET cpf = COALESCE($1, cpf), birth_date = COALESCE($2, birth_date),
+         crm_number = COALESCE($3, crm_number), crm_uf = COALESCE($4, crm_uf), updated_at = NOW()
+         WHERE email = $5`,
+        [cpf || null, birth_date || null, council_number || null, council_uf || null, refreshed.rows[0].email]
+      );
+    }
+    await logAudit({
+      actorId: req.user.id,
+      action: 'user.update',
+      entityType: 'user',
+      entityId: req.params.id,
+      detail: { full_name, role, active, password_reset: !!password, prescriber_profile: refreshed.rows[0]?.role === 'medico' },
+      ip: req.ip,
+    });
+    const out = await pool.query(
+      'SELECT id, email, full_name, role, avatar_color, active, cpf, birth_date, council_type, council_number, council_uf FROM users WHERE id = $1',
+      [req.params.id]
+    );
+    res.json(out.rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// DELETE /api/auth/users/:id (admin only)
-router.delete('/users/:id', authenticate, authorize('admin'), async (req, res) => {
+router.delete('/users/:id', authenticate, canManageUsers, async (req, res) => {
   try {
-    await pool.query('UPDATE users SET active = false WHERE id = $1', [req.params.id]);
+    const existing = await pool.query('SELECT role FROM users WHERE id = $1', [req.params.id]);
+    if (!existing.rows.length) return res.status(404).json({ error: 'Usuário não encontrado' });
+    const denied = assertRoleChange(req.user, existing.rows[0].role, null);
+    if (denied) return res.status(403).json({ error: denied });
+    if (req.user.id === req.params.id) return res.status(400).json({ error: 'Você não pode desativar a própria conta.' });
+    await pool.query('UPDATE users SET active = false, updated_at = NOW() WHERE id = $1', [req.params.id]);
+    await logAudit({ actorId: req.user.id, action: 'user.disable', entityType: 'user', entityId: req.params.id, ip: req.ip });
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -8,7 +8,7 @@ export default function Register() {
   const sessionId = searchParams.get('session_id')
   const plan = searchParams.get('plan') || 'individual'
   
-  const [form, setForm] = useState({ full_name: '', email: '', password: '', confirmPassword: '' })
+  const [form, setForm] = useState({ full_name: '', email: '', password: '', confirmPassword: '', lgpd_consent: false })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
@@ -23,14 +23,18 @@ export default function Register() {
       setError('As senhas não coincidem')
       return
     }
-    if (form.password.length < 6) {
-      setError('A senha deve ter pelo menos 6 caracteres')
+    if (form.password.length < 8) {
+      setError('A senha deve ter pelo menos 8 caracteres')
+      return
+    }
+    if (!form.lgpd_consent) {
+      setError('Aceite a política de privacidade para continuar')
       return
     }
     
     setLoading(true)
     try {
-      await register(form.email, form.password, form.full_name, sessionId || undefined, plan)
+      await register(form.email, form.password, form.full_name, sessionId || undefined, plan, form.lgpd_consent)
       navigate('/')
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'Erro ao cadastrar'
@@ -114,6 +118,11 @@ export default function Register() {
               placeholder="Repita a senha"
             />
           </div>
+
+          <label className="flex items-start gap-2 text-sm text-ink">
+            <input type="checkbox" className="mt-1" checked={form.lgpd_consent} onChange={e => setForm({ ...form, lgpd_consent: e.target.checked })} />
+            <span>Li e aceito a <a className="text-wine font-semibold" href="/privacidade">política de privacidade</a>.</span>
+          </label>
 
           <button
             type="submit" disabled={loading}

@@ -7,9 +7,15 @@
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
     "migrate": "node src/config/migrate.js",
-    "seed": "node src/seeds/seed.js"
+    "seed": "node src/seeds/seed.js",
+    "seed:admin": "node src/seeds/seedSuperadmin.js",
+    "seed:demo": "node src/seeds/seedLaunchDemo.js",
+    "test": "node --test test/*.js"
   },
   "dependencies": {
+    "@signpdf/placeholder-pdf-lib": "^4.0.0",
+    "@signpdf/signer-p12": "^4.0.0",
+    "@signpdf/signpdf": "^4.0.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dicom-parser": "^1.8.21",
@@ -18,9 +24,12 @@
     "google-auth-library": "^9.15.1",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
+    "node-forge": "^1.4.4",
     "nodemailer": "^9.0.0",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^3.11.174",
     "pg": "^8.13.0",
+    "qrcode": "^1.5.4",
     "stripe": "^22.2.1",
     "uuid": "^10.0.0"
   },

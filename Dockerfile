@@ -7,6 +7,7 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM node:20-alpine
+RUN apk add --no-cache poppler-utils
 
 WORKDIR /app
 COPY backend/package.json backend/package-lock.json ./
