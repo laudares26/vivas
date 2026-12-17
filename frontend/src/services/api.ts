@@ -17,6 +17,69 @@ export async function request<T>(url: string, options?: RequestInit): Promise<T>
   return res.json();
 }
 
+export interface ExamUploadRequestOptions {
+  examName?: string;
+  examText?: string;
+  notes?: string;
+  /** 0–1 fraction of the file bytes accepted by the browser. */
+  onUploadProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+}
+
+function asUploadOptions(value?: string | ExamUploadRequestOptions, examText?: string): ExamUploadRequestOptions {
+  if (typeof value === 'object' && value !== null) return value;
+  return { examName: value, examText };
+}
+
+function postForm<T>(path: string, formData: FormData, options?: ExamUploadRequestOptions): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      options?.signal?.removeEventListener('abort', onAbort);
+      fn();
+    };
+
+    const onAbort = () => xhr.abort();
+
+    xhr.open('POST', `${API_BASE}${path}`);
+    const auth = getAuthHeaders();
+    if (auth.Authorization) xhr.setRequestHeader('Authorization', auth.Authorization);
+    xhr.responseType = 'json';
+
+    if (options?.signal?.aborted) {
+      reject(new DOMException('Envio cancelado', 'AbortError'));
+      return;
+    }
+    options?.signal?.addEventListener('abort', onAbort);
+
+    xhr.upload.onprogress = (event) => {
+      if (!options?.onUploadProgress || !event.lengthComputable || event.total <= 0) return;
+      options.onUploadProgress(Math.min(1, event.loaded / event.total));
+    };
+    xhr.upload.onload = () => {
+      options?.onUploadProgress?.(1);
+    };
+
+    xhr.onload = () => {
+      finish(() => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(xhr.response as T);
+          return;
+        }
+        const body = xhr.response as { error?: string } | null;
+        reject(new Error(body?.error || `HTTP ${xhr.status}`));
+      });
+    };
+    xhr.onerror = () => finish(() => reject(new Error('Erro de rede')));
+    xhr.onabort = () => finish(() => reject(new DOMException('Envio cancelado', 'AbortError')));
+    xhr.send(formData);
+  });
+}
+
 export const api = {
   // Dashboard
   getDashboard: () => request<DashboardData>('/dashboard'),
@@ -70,36 +133,22 @@ export const api = {
   getExams: (params?: string) => request<Exam[]>(`/exams${params ? `?${params}` : ''}`),
   createExam: (data: Partial<Exam>) => request<Exam>('/exams', { method: 'POST', body: JSON.stringify(data) }),
   updateExam: (id: string, data: Partial<Exam>) => request<Exam>(`/exams/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-  uploadExam: async (file: File, examName?: string, examText?: string): Promise<ExamUploadResult> => {
+  uploadExam: async (file: File, examNameOrOptions?: string | ExamUploadRequestOptions, examText?: string): Promise<ExamUploadResult> => {
+    const options = asUploadOptions(examNameOrOptions, examText);
     const formData = new FormData();
     formData.append('file', file);
-    if (examName) formData.append('exam_name', examName);
-    if (examText) formData.append('exam_text', examText);
-    const res = await fetch(`${API_BASE}/exams/upload`, {
-      method: 'POST',
-      headers: { ...getAuthHeaders() },
-      body: formData
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Erro de rede' }));
-      throw new Error(err.error || `HTTP ${res.status}`);
-    }
-    return res.json();
+    if (options.examName) formData.append('exam_name', options.examName);
+    if (options.examText) formData.append('exam_text', options.examText);
+    return postForm<ExamUploadResult>('/exams/upload', formData, options);
   },
-  uploadExamsBatch: async (files: File[], notes?: string): Promise<ExamBatchResult> => {
+  uploadExamsBatch: async (files: File[], notesOrOptions?: string | ExamUploadRequestOptions): Promise<ExamBatchResult> => {
+    const options = typeof notesOrOptions === 'object' && notesOrOptions !== null
+      ? notesOrOptions
+      : { notes: notesOrOptions };
     const formData = new FormData();
     files.forEach(f => formData.append('files', f));
-    if (notes) formData.append('notes', notes);
-    const res = await fetch(`${API_BASE}/exams/upload-batch`, {
-      method: 'POST',
-      headers: { ...getAuthHeaders() },
-      body: formData
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Erro de rede' }));
-      throw new Error(err.error || `HTTP ${res.status}`);
-    }
-    return res.json();
+    if (options.notes) formData.append('notes', options.notes);
+    return postForm<ExamBatchResult>('/exams/upload-batch', formData, options);
   },
   getExamComparative: (opts?: { analyze?: boolean; patientId?: string }) => {
     const p = new URLSearchParams()

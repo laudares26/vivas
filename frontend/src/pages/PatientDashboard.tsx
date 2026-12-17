@@ -1,8 +1,11 @@
 import { useEffect, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Home, Calendar, FileText, User, Bell, Camera, Upload, ChevronRight, TrendingUp, Heart, Video, CreditCard, CheckCircle, XCircle, Loader2, MessageCircle } from 'lucide-react'
+import { Home, Calendar, FileText, User, Bell, Camera, Upload, ChevronRight, TrendingUp, Heart, Video, CreditCard, CheckCircle, XCircle, MessageCircle } from 'lucide-react'
 import { api, type DashboardData, type ExamUploadResult, type ExamBatchResult, type ExamComparative } from '../services/api'
 import { useAuth } from '../contexts/AuthContext'
+import ExamUploadGauge from '../components/ExamUploadGauge'
+import { useExamUploadProgress } from '../hooks/useExamUploadProgress'
+import { isAbortError } from '../lib/examUploadProgress'
 
 export default function PatientDashboard() {
   const [data, setData] = useState<DashboardData | null>(null)
@@ -17,6 +20,8 @@ export default function PatientDashboard() {
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [showCarteirinha, setShowCarteirinha] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const uploadKindRef = useRef<'single' | 'batch'>('single')
+  const progress = useExamUploadProgress()
   const { user } = useAuth()
   const navigate = useNavigate()
 
@@ -58,31 +63,62 @@ export default function PatientDashboard() {
     reader.readAsDataURL(file)
   }
 
-  const handleBatchUpload = async (files: File[]) => {
-    setUploadState('uploading')
+  const restoreAfterStop = (kind: 'single' | 'batch') => {
+    setUploadState(kind === 'batch' ? 'idle' : 'done')
+  }
+
+  const runUpload = async (kind: 'single' | 'batch', files: File[]) => {
+    if (files.length === 0) return
+    uploadKindRef.current = kind
     setUploadError(null)
+    setUploadResult(null)
+    setBatchResult(null)
+    setUploadState('uploading')
+    if (fileInputRef.current) fileInputRef.current.value = ''
+    const run = progress.begin(files.length)
     try {
-      const result = await api.uploadExamsBatch(files)
-      setBatchResult(result)
-      setUploadState('result')
+      if (kind === 'batch') {
+        const result = await api.uploadExamsBatch(files, {
+          onUploadProgress: progress.onUploadProgress,
+          signal: run.signal,
+        })
+        if (!run.isCurrent()) return
+        const finished = await progress.complete()
+        if (!finished || !run.isCurrent()) return
+        setBatchResult(result)
+        setUploadState('result')
+      } else {
+        const result = await api.uploadExam(files[0], {
+          onUploadProgress: progress.onUploadProgress,
+          signal: run.signal,
+        })
+        if (!run.isCurrent()) return
+        const finished = await progress.complete()
+        if (!finished || !run.isCurrent()) return
+        setUploadResult(result)
+        setUploadState('result')
+      }
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Erro ao enviar exames')
-      setUploadState('idle')
+      if (!run.isCurrent()) return
+      progress.fail()
+      if (!isAbortError(err)) {
+        setUploadError(err instanceof Error ? err.message : (kind === 'batch' ? 'Erro ao enviar exames' : 'Erro ao enviar exame'))
+      }
+      restoreAfterStop(kind)
     }
   }
 
-  const handleSendExam = async () => {
+  const handleBatchUpload = (files: File[]) => { void runUpload('batch', files) }
+
+  const handleSendExam = () => {
     if (!selectedFile) return
-    setUploadState('uploading')
-    setUploadError(null)
-    try {
-      const result = await api.uploadExam(selectedFile)
-      setUploadResult(result)
-      setUploadState('result')
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Erro ao enviar exame')
-      setUploadState('done')
-    }
+    void runUpload('single', [selectedFile])
+  }
+
+  const cancelUpload = () => {
+    const kind = uploadKindRef.current
+    progress.cancel()
+    restoreAfterStop(kind)
   }
 
   const analyzeImageQuality = (dataUrl: string) => {
@@ -112,6 +148,7 @@ export default function PatientDashboard() {
   }
 
   const resetUpload = () => {
+    progress.cancel()
     setUploadState('idle')
     setCapturedImage(null)
     setImageQuality(null)
@@ -369,11 +406,12 @@ export default function PatientDashboard() {
               </div>
             )}
             {uploadState === 'uploading' && (
-              <div className="flex flex-col items-center gap-3 p-6">
-                <Loader2 className="w-8 h-8 text-wine animate-spin" />
-                <p className="text-sm text-wine font-semibold">Enviando e analisando seu exame...</p>
-                <p className="text-xs text-muted">Estamos extraindo os indicadores do seu exame</p>
-              </div>
+              <ExamUploadGauge
+                percent={progress.percent}
+                stage={progress.stage}
+                fileCount={progress.fileCount}
+                onCancel={cancelUpload}
+              />
             )}
             {uploadState === 'result' && batchResult && (
               <div className="space-y-3">

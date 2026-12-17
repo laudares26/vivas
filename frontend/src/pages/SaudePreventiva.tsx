@@ -6,6 +6,9 @@ import { useAuth } from '../contexts/AuthContext'
 import AnalysisBadge from '../components/AnalysisBadge'
 import { api, type ExamBatchResult, type Exam, type ExamComparative } from '../services/api'
 import TrendDecisionBanner from '../components/TrendDecisionBanner'
+import ExamUploadGauge from '../components/ExamUploadGauge'
+import { useExamUploadProgress } from '../hooks/useExamUploadProgress'
+import { isAbortError } from '../lib/examUploadProgress'
 
 interface HealthExam {
   id: number
@@ -74,6 +77,7 @@ export default function SaudePreventiva() {
   const { token } = useAuth()
 
   const [uploading, setUploading] = useState(false)
+  const progress = useExamUploadProgress()
   const [batchResult, setBatchResult] = useState<ExamBatchResult | null>(null)
   const [myExams, setMyExams] = useState<Exam[]>([])
   const [openingFileId, setOpeningFileId] = useState<string | null>(null)
@@ -115,12 +119,25 @@ export default function SaudePreventiva() {
     })
   }
 
+  const cancelUpload = () => {
+    progress.cancel()
+    setUploading(false)
+  }
+
   const handleUpload = async () => {
-    if (uploadFiles.length === 0) return
+    if (uploadFiles.length === 0 || uploading) return
     setUploading(true)
     setBatchResult(null)
+    const files = uploadFiles
+    const run = progress.begin(files.length)
     try {
-      const result = await api.uploadExamsBatch(uploadFiles)
+      const result = await api.uploadExamsBatch(files, {
+        onUploadProgress: progress.onUploadProgress,
+        signal: run.signal,
+      })
+      if (!run.isCurrent()) return
+      const finished = await progress.complete()
+      if (!finished || !run.isCurrent()) return
       setBatchResult(result)
       if (result.total_indicators > 0) {
         addToast('success', `${result.files_processed} exame(s) analisado(s)! ${result.total_indicators} indicador(es) extraido(s).`)
@@ -134,9 +151,13 @@ export default function SaudePreventiva() {
       loadMyExams()
       loadComparative()
     } catch (err) {
-      addToast('error', err instanceof Error ? err.message : 'Erro ao enviar exames')
+      if (!run.isCurrent()) return
+      progress.fail()
+      if (!isAbortError(err)) {
+        addToast('error', err instanceof Error ? err.message : 'Erro ao enviar exames')
+      }
     } finally {
-      setUploading(false)
+      if (run.isCurrent()) setUploading(false)
     }
   }
 
@@ -587,6 +608,15 @@ export default function SaudePreventiva() {
               enviados por email para você e seu médico quando necessário.
             </p>
 
+            {uploading ? (
+              <ExamUploadGauge
+                percent={progress.percent}
+                stage={progress.stage}
+                fileCount={progress.fileCount}
+                onCancel={cancelUpload}
+              />
+            ) : (
+            <>
             <div className="border-2 border-dashed border-gray-300 rounded-xl p-8 text-center hover:border-wine transition-colors">
               <input
                 type="file"
@@ -603,7 +633,7 @@ export default function SaudePreventiva() {
               </label>
             </div>
 
-            {uploadFiles.length > 0 && !uploading && (
+            {uploadFiles.length > 0 && (
               <div className="mt-4 space-y-2">
                 {uploadFiles.map((f, i) => (
                   <div key={`${f.name}-${i}`} className="p-3 bg-wine-soft rounded-lg flex items-center justify-between">
@@ -628,12 +658,7 @@ export default function SaudePreventiva() {
                 </button>
               </div>
             )}
-
-            {uploading && (
-              <div className="mt-4 flex items-center justify-center gap-3 p-4 bg-wine-soft rounded-lg">
-                <Loader2 className="w-5 h-5 text-wine animate-spin" />
-                <span className="text-sm font-medium text-wine">Enviando e analisando exames...</span>
-              </div>
+            </>
             )}
 
             {batchResult && (
